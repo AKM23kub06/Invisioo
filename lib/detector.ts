@@ -1,11 +1,23 @@
 import "server-only";
 import sharp from "sharp";
-import { YOLO_CLASSES, type Detection } from "@/lib/features";
+import { YOLO_CLASSES, type Detection, type YoloClass } from "@/lib/features";
 import { loadModel, once } from "@/lib/models";
 
-// YOLO: yolo export model=best.pt format=onnx imgsz=640 → models/invisioo-yolo.onnx
-const SIZE = 640;
-const MIN_CONFIDENCE = 0.5;
+// YOLO: yolo export model=best.pt format=onnx imgsz=512 → models/invisioo-yolo.onnx
+const SIZE = 512; // как в датасете
+
+// С какой уверенности верим модели. Таблички и парковка строже: на вывесках она их путает.
+// curb_cut выше единицы — не используем: съезды модель пока не выучила (AP50 0,08).
+const MIN_CONFIDENCE: Record<YoloClass, number> = {
+  accessible_toilet: 0.6,
+  call_button: 0.7,
+  curb_cut: 1.1,
+  disabled_parking: 0.6,
+  elevator: 0.4,
+  ramp: 0.4,
+  stairs: 0.35,
+  tactile_paving: 0.35,
+};
 
 export const photoModel = once(() => loadModel("invisioo-yolo.onnx"));
 
@@ -29,7 +41,7 @@ export async function detect(photos: Uint8Array[]): Promise<Detection[] | null> 
 
 async function toTensor(photo: Uint8Array): Promise<Float32Array> {
   const px = await sharp(photo)
-    .resize(SIZE, SIZE, { fit: "contain", background: { r: 114, g: 114, b: 114 } })
+    .resize(SIZE, SIZE, { fit: "fill" }) // в датасете фото тоже растянуты до квадрата
     .removeAlpha()
     .toColourspace("srgb")
     .raw()
@@ -44,7 +56,8 @@ async function toTensor(photo: Uint8Array): Promise<Float32Array> {
 // Рамки не нужны, важен сам факт «элемент есть на фото»: берём лучшую уверенность по классу.
 function collect(data: Float32Array, dims: readonly number[], best: Map<number, number>) {
   const see = (cls: number, score: number) => {
-    if (cls in YOLO_CLASSES && score >= MIN_CONFIDENCE && score > (best.get(cls) ?? 0))
+    const name = YOLO_CLASSES[cls];
+    if (name && score >= MIN_CONFIDENCE[name] && score > (best.get(cls) ?? 0))
       best.set(cls, score);
   };
 

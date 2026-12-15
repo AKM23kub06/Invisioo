@@ -59,7 +59,7 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 YOLO переводится в нужный формат так:
 
 ```bash
-yolo export model=best.pt format=onnx imgsz=640
+yolo export model=best.pt format=onnx imgsz=512
 ```
 
 Порядок классов в `data.yaml` должен совпадать с `YOLO_CLASSES` в `lib/features.ts`:
