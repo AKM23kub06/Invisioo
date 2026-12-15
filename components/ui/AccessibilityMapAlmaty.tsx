@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, useRef } from "react";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Search, Pencil, Save, Trash2, X } from "lucide-react";
+import { Search, Pencil, Save, SlidersHorizontal, Trash2, X } from "lucide-react";
 import {
   MapContainer,
   TileLayer,
@@ -29,7 +29,18 @@ import {
   type FeatureId,
   type VotesByPlace,
 } from "@/lib/features";
-import { fetchPoints, fetchVotes, type MapPoint } from "@/lib/reviews";
+import { fetchPlaceName, fetchPoints, fetchVotes, type MapPoint } from "@/lib/reviews";
+import {
+  STATUS,
+  STATUS_IDS,
+  STATUS_VALUE,
+  statusFromReviews,
+  type PlaceStatus,
+  type Verified,
+} from "@/lib/placeStatus";
+import AreaLayer, { type AreaMode } from "@/components/map/AreaLayer";
+import AreaSwitch from "@/components/map/AreaSwitch";
+import StatusFilter, { type StatusChoice } from "@/components/map/StatusFilter";
 
 const DRAFT_ID = "draft"; // точка, на которую нажали, но отзыв ещё не отправили
 const NEAR_METERS = 25;
@@ -38,7 +49,7 @@ import { signIn, signOut, useSession } from "next-auth/react";
 
 // ----- Persistent storage (localStorage) -----
 const STORAGE_KEY_PLACES = "invisioo_places_v2";
-const STORAGE_KEY_UI = "invisioo_ui_v2";
+const STORAGE_KEY_UI = "invisioo_ui_v3";
 
 function safeParse<T>(raw: string | null): T | null {
   if (!raw) return null;
@@ -61,12 +72,9 @@ function savePlacesToStorage(places: Place[]) {
 
 type AccessCategoryId = (typeof ACCESS_CATEGORIES)[number]["id"];
 
-// people — точку поставили люди, команда её не проверяла
-type PlaceStatus = "accessible" | "partial" | "not" | "people";
-type PlaceStatusFilter = PlaceStatus | "all";
 
 type UiStatePersist = {
-  active: PlaceStatusFilter;
+  active: StatusChoice;
   selectedFeatures?: FeatureId[];
   search: string;
 };
@@ -558,23 +566,16 @@ const INITIAL_FEATURES = new Map(INITIAL_PLACES.map((p) => [p.id, p.features ?? 
 const hasBaseFeature = (p: Place, id: FeatureId) =>
   (p.features ?? INITIAL_FEATURES.get(p.id) ?? []).includes(id);
 
-const pinColor = (s: PlaceStatus) =>
-  s === "people"
-    ? "#177ee1"
-    : s === "accessible"
-    ? "#16a34a"
-    : s === "partial"
-    ? "#f59e0b"
-    : "#ef4444";
+const pinColor = (s: PlaceStatus) => STATUS[s].color;
 
 const pointToPlace = (p: MapPoint): Place => ({
   id: p.id,
   name: p.name,
   category: "Точка на карте",
-  status: "people",
+  status: "unknown",
   lat: p.lat,
   lng: p.lng,
-  address: `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`,
+  address: p.address,
   details: [],
   features: [],
   photos: { outside: p.photos },
@@ -587,15 +588,15 @@ const pinIcon = (place: Place) => {
     <div style="
       width: 26px;
       height: 26px;
-      background:white;
-      border:2px solid ${color};
+      background:${color};
+      border:2px solid white;
       border-radius:50%;
       display:flex;
       align-items:center;
       justify-content:center;
       box-shadow:0 4px 10px rgba(0,0,0,.15);
     ">
-      <span style="font-size:14px;">📍</span>
+      <span style="width:8px;height:8px;border-radius:50%;background:white;"></span>
     </div>
   `;
 
@@ -615,9 +616,9 @@ const mobilePinIcon = (place: Place) => {
       width:16px;
       height:16px;
       border-radius:50%;
-      border:2px solid ${color};
-      background:white;
-      box-shadow:0 0 0 2px rgba(0,0,0,0.18);
+      border:2px solid white;
+      background:${color};
+      box-shadow:0 0 0 1px rgba(0,0,0,0.35);
     "></div>
   `;
 
@@ -920,7 +921,7 @@ export default function AccessibilityMapAlmaty() {
   const { data: session, status } = useSession();
 
   const [places, setPlaces] = useState<Place[]>(INITIAL_PLACES);
-  const [active, setActive] = useState<PlaceStatusFilter>("accessible");
+  const [active, setActive] = useState<StatusChoice>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editMode, setEditMode] = useState(false);
   const [search, setSearch] = useState("");
@@ -929,6 +930,8 @@ export default function AccessibilityMapAlmaty() {
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [selectedFeatures, setSelectedFeatures] = useState<FeatureId[]>([]);
   const [votes, setVotes] = useState<VotesByPlace>({});
+  const [verified, setVerified] = useState<Record<string, Verified>>({});
+  const [areaMode, setAreaMode] = useState<AreaMode>("off");
 
   const toggleFeature = (id: FeatureId) =>
     setSelectedFeatures((prev) =>
@@ -936,8 +939,12 @@ export default function AccessibilityMapAlmaty() {
     );
 
   const reloadVotes = () =>
-    fetchVotes().then(setVotes, (e) =>
-      console.error("Не загрузились ответы из отзывов:", e)
+    fetchVotes().then(
+      (d) => {
+        setVotes(d.votes);
+        setVerified(d.verified);
+      },
+      (e) => console.error("Не загрузились ответы из отзывов:", e)
     );
 
   const [points, setPoints] = useState<MapPoint[]>([]);
@@ -947,7 +954,7 @@ export default function AccessibilityMapAlmaty() {
     );
 
   // seq не даёт форме нового отзыва смешаться с предыдущей
-  const [draft, setDraft] = useState({ lat: 0, lng: 0, seq: 0 });
+  const [draft, setDraft] = useState({ lat: 0, lng: 0, seq: 0, name: "", address: "" });
   const [savedDraftId, setSavedDraftId] = useState<string | null>(null);
 
   const [showHint, setShowHint] = useState(() => {
@@ -1031,7 +1038,7 @@ const [chatOpen, setChatOpen] = useState(false);
     }
     const savedUi = loadUiFromStorage();
     if (savedUi) {
-      setActive(savedUi.active as PlaceStatusFilter);
+      setActive(savedUi.active as StatusChoice);
       setSelectedFeatures((savedUi.selectedFeatures ?? []).filter(isFeatureId));
       setSearch(savedUi.search || "");
     }
@@ -1086,16 +1093,34 @@ const [chatOpen, setChatOpen] = useState(false);
 
   // поиск + фильтры статуса + нужные элементы доступности
   const allPlaces = useMemo(
-    () => [...places, ...points.map(pointToPlace)],
-    [places, points]
+    () =>
+      [...places, ...points.map(pointToPlace)].map((p) => {
+        // Проверенные отзывы меняют цвет. Нет их — остаётся оценка команды, а у точек людей серый.
+        const status = statusFromReviews((id) => hasBaseFeature(p, id), verified[p.id]);
+        return status === "unknown" ? p : { ...p, status };
+      }),
+    [places, points, verified]
+  );
+
+  const counts = useMemo(() => {
+    const c: Record<PlaceStatus, number> = { accessible: 0, partial: 0, not: 0, unknown: 0 };
+    for (const p of allPlaces) c[p.status]++;
+    return c;
+  }, [allPlaces]);
+
+  const areaPoints = useMemo(
+    () =>
+      allPlaces.flatMap((p) => {
+        const value = STATUS_VALUE[p.status];
+        return value === null ? [] : [{ lat: p.lat, lng: p.lng, value }];
+      }),
+    [allPlaces]
   );
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allPlaces.filter((p) => {
-      // Точки людей видны всегда: их статус ещё никто не проверял
-      if (active !== "all" && p.status !== "people" && p.status !== active)
-        return false;
+      if (active !== "all" && p.status !== active) return false;
 
       if (q) {
         const hay = `${p.name} ${p.category} ${p.address}`.toLowerCase();
@@ -1118,12 +1143,17 @@ const [chatOpen, setChatOpen] = useState(false);
 
   const selectedPlace = useMemo(() => {
     if (selectedId === DRAFT_ID)
-      return pointToPlace({ ...draft, id: DRAFT_ID, name: "Новая точка", photos: [] });
+      return pointToPlace({
+        ...draft,
+        id: DRAFT_ID,
+        name: draft.name || "Определяем место…",
+        photos: [],
+      });
     return allPlaces.find((p) => p.id === selectedId) || null;
   }, [allPlaces, selectedId, draft]);
 
   const isDraft = selectedId === DRAFT_ID;
-  const isPoint = selectedPlace?.status === "people";
+  const isPoint = isDraft || !!selectedPlace?.id.startsWith("pt_");
   // Метки из старого «Режима правки» живут только в этом браузере.
   // С первым отзывом такая метка становится общей точкой.
   const isLocalPin = !!selectedPlace?.id.startsWith("new_");
@@ -1135,7 +1165,7 @@ const [chatOpen, setChatOpen] = useState(false);
   }, [allPlaces, draft, isDraft]);
 
   useEffect(() => {
-    if (!selectedPlace || selectedPlace.status === "people") {
+    if (!selectedPlace || isPoint) {
       setRatings({});
       return;
     }
@@ -1236,9 +1266,20 @@ const [chatOpen, setChatOpen] = useState(false);
   };
 
   const openDraft = (lat: number, lng: number) => {
-    setDraft((d) => ({ lat, lng, seq: isDraft ? d.seq : d.seq + 1 }));
+    setDraft((d) => ({ lat, lng, seq: isDraft ? d.seq : d.seq + 1, name: "", address: "" }));
     setSelectedId(DRAFT_ID);
     hideHint();
+    const name = (place: { name: string; address: string } | null) =>
+      setDraft((d) =>
+        // пока ждали ответ, точку могли передвинуть
+        d.lat === lat && d.lng === lng
+          ? { ...d, name: place?.name ?? "Точка на карте", address: place?.address ?? "" }
+          : d
+      );
+    fetchPlaceName(lat, lng).then(name, (e) => {
+      console.error("Название места:", e);
+      name(null);
+    });
   };
 
   const onReviewSaved = (point: MapPoint | null) => {
@@ -1370,57 +1411,13 @@ const [chatOpen, setChatOpen] = useState(false);
       rounded-2xl
       px-3 py-2
       shadow-md
-      top-[270px] right-3 w-[260px]
+      top-[215px] right-3 w-[270px]
     "
   >
 
-        <span className="text-[12px] text-gray-700">Показать доступность:</span>
-
-        <div className="flex flex-wrap gap-2">
-          <button
-            onClick={() => setActive("all")}
-            className={`px-2 py-1 rounded-xl border text-[11px] font-medium transition ${
-              active === "all"
-                ? "bg-gray-800 text-white border-gray-800"
-                : "bg-white border-gray-300 text-gray-700 hover:bg-gray-100"
-            }`}
-          >
-            Все
-          </button>
-
-          <button
-            onClick={() => setActive("accessible")}
-            className={`px-2 py-1 rounded-xl border text-[11px] font-medium transition ${
-              active === "accessible"
-                ? "bg-green-500 text-white border-green-500"
-                : "bg-white border-gray-300 text-green-600 hover:bg-green-50"
-            }`}
-          >
-            🟢 Доступно
-          </button>
-
-          <button
-            onClick={() => setActive("partial")}
-            className={`px-2 py-1 rounded-xl border text-[11px] font-medium transition ${
-              active === "partial"
-                ? "bg-yellow-400 text-white border-yellow-400"
-                : "bg-white border-gray-300 text-yellow-500 hover:bg-yellow-50"
-            }`}
-          >
-            🟡 Частично
-          </button>
-
-          <button
-            onClick={() => setActive("not")}
-            className={`px-2 py-1 rounded-xl border text-[11px] font-medium transition ${
-              active === "not"
-                ? "bg-red-500 text-white border-red-500"
-                : "bg-white border-gray-300 text-red-500 hover:bg-red-50"
-            }`}
-          >
-            🔴 Недоступно
-          </button>
-        </div>
+        <span className="text-[12px] text-gray-700">Показать места:</span>
+        <StatusFilter active={active} counts={counts} onChange={setActive} />
+        <AreaSwitch mode={areaMode} onChange={setAreaMode} />
 
         {/* Режим правки — только десктоп */}
         <div className="hidden md:flex flex-wrap gap-2 mt-1">
@@ -1449,7 +1446,7 @@ const [chatOpen, setChatOpen] = useState(false);
             onClick={() => setCategoryOpen(true)}
             className="flex-1 px-2 py-1 rounded-xl text-[11px] font-semibold bg-white text-gray-800 border hover:bg-gray-50"
           >
-            Категории доступности
+            <SlidersHorizontal className="mr-1 h-4 w-4" /> Фильтр
           </Button>
         </div>
 
@@ -1594,9 +1591,11 @@ const [chatOpen, setChatOpen] = useState(false);
         }`}
       >
         <TileLayer
-          attribution="&copy; 2GIS"
+          attribution="&copy; 2GIS | названия и границы районов &copy; OpenStreetMap"
           url="https://tile2.maps.2gis.com/tiles?x={x}&y={y}&z={z}&v=1"
         />
+
+        <AreaLayer mode={areaMode} points={areaPoints} />
 
         <FlyTo center={flyTo} />
 
@@ -1613,7 +1612,7 @@ const [chatOpen, setChatOpen] = useState(false);
     key={p.id}
     position={[p.lat, p.lng]}
     icon={isMobile ? mobilePinIcon(p) : pinIcon(p)}
-    draggable={editMode && p.status !== "people"}
+    draggable={editMode && !p.id.startsWith("pt_")}
     eventHandlers={{
       click: () => setSelectedId(p.id),
       dragend: (e) => {
@@ -1681,9 +1680,8 @@ const [chatOpen, setChatOpen] = useState(false);
         className="flex flex-col items-center flex-1 text-[10px] text-[#177ee1] gap-1"
         onClick={() => setCategoryOpen(true)}
       >
-        {/* иконка категорий доступности */}
-        <img src="/nav/b.png" alt="" className="w-5 h-5" />
-        <span>Категории</span>
+        <SlidersHorizontal className="w-5 h-5" aria-hidden />
+        <span>Фильтр</span>
       </button>
 
       {/* Моя локация */}
@@ -1801,24 +1799,17 @@ const [chatOpen, setChatOpen] = useState(false);
                           {selectedPlace.name}
                         </h3>
                         <p className="text-xs md:text-sm text-gray-600">
-                          {selectedPlace.category} · {selectedPlace.address}
+                          {isPoint
+                            ? selectedPlace.address !== selectedPlace.name && selectedPlace.address
+                            : `${selectedPlace.category} · ${selectedPlace.address}`}
                         </p>
                       </div>
                       <span
-                        className={`px-2 md:px-3 py-1 rounded-full text-[10px] md:text-xs font-semibold ${
-                          isPoint
-                            ? "bg-blue-100 text-blue-800"
-                            : selectedPlace.status === "accessible"
-                            ? "bg-green-100 text-green-700"
-                            : selectedPlace.status === "partial"
-                            ? "bg-yellow-100 text-yellow-700"
-                            : "bg-red-100 text-red-700"
+                        className={`shrink-0 px-2 md:px-3 py-1 rounded-full text-[10px] md:text-xs font-semibold ${
+                          STATUS[selectedPlace.status].chip
                         }`}
                       >
-                        {isPoint && "ОТ ЛЮДЕЙ"}
-                        {selectedPlace.status === "accessible" && "ДОСТУПНО"}
-                        {selectedPlace.status === "partial" && "ЧАСТИЧНО"}
-                        {selectedPlace.status === "not" && "НЕДОСТУПНО"}
+                        {STATUS[selectedPlace.status].label}
                       </span>
                     </div>
 
@@ -1934,12 +1925,12 @@ const [chatOpen, setChatOpen] = useState(false);
                             ? {
                                 lat: selectedPlace.lat,
                                 lng: selectedPlace.lng,
-                                name: isDraft ? "" : selectedPlace.name,
                               }
                             : null
                         }
                         browserId={browserId}
                         onSaved={onReviewSaved}
+                        onChecked={reloadVotes}
                         onOpenPhoto={setFullscreenPhoto}
                       />
                       </>
@@ -2403,9 +2394,9 @@ const [chatOpen, setChatOpen] = useState(false);
       {/* Модалка: что нужно человеку */}
       {categoryOpen && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/40">
-          <div className="w-[92%] max-w-3xl bg-white rounded-2xl shadow-2xl p-6">
+          <div className="w-[92%] max-w-3xl max-h-[88vh] overflow-y-auto bg-white rounded-2xl shadow-2xl p-4 md:p-6">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-lg font-semibold">Что вам нужно?</h3>
+              <h3 className="text-lg font-semibold">Фильтр</h3>
               <button
                 onClick={() => setCategoryOpen(false)}
                 className="text-gray-500 hover:text-black text-sm"
@@ -2414,7 +2405,13 @@ const [chatOpen, setChatOpen] = useState(false);
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-3 mb-4">
+              <StatusFilter active={active} counts={counts} onChange={setActive} />
+              <AreaSwitch mode={areaMode} onChange={setAreaMode} />
+            </div>
+
+            <h4 className="font-semibold mb-2">Что вам нужно?</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {FEATURES.map((f) => {
                 const act = selectedFeatures.includes(f.id);
                 return (
@@ -2440,7 +2437,11 @@ const [chatOpen, setChatOpen] = useState(false);
 
             <div className="mt-4 flex items-center justify-between">
               <button
-                onClick={() => setSelectedFeatures([])}
+                onClick={() => {
+                  setSelectedFeatures([]);
+                  setActive("all");
+                  setAreaMode("off");
+                }}
                 className="text-sm text-gray-600 hover:text-black"
               >
                 Сбросить выбор
@@ -2474,11 +2475,22 @@ const [chatOpen, setChatOpen] = useState(false);
               <div>
                 <h4 className="font-semibold mb-1">Цвет маркеров</h4>
                 <ul className="space-y-1">
-                  <li>🟢 <b>Доступно</b> — место в целом удобно для большинства пользователей с инвалидностью.</li>
-                  <li>🟡 <b>Частично доступно</b> — есть барьеры (ступеньки, отсутствие лифта и т.п.).</li>
-                  <li>🔴 <b>Недоступно</b> — серьёзные препятствия, пользоваться местом сложно или невозможно.</li>
-                  <li>🔵 <b>От людей</b> — точку отметили пользователи, команда её ещё не проверяла.</li>
+                  {STATUS_IDS.map((id) => (
+                    <li key={id} className="flex gap-2">
+                      <span
+                        aria-hidden
+                        style={{ background: STATUS[id].color }}
+                        className="mt-1 h-3 w-3 shrink-0 rounded-full"
+                      />
+                      <span>
+                        <b>{STATUS[id].label}.</b> {STATUS[id].meaning}
+                      </span>
+                    </li>
+                  ))}
                 </ul>
+                <p className="mt-2">
+                  Цвет меняется сам, когда проверка текста или фото подтвердит отзыв.
+                </p>
               </div>
 
               <div>

@@ -1,4 +1,5 @@
 import type { Answers, Detection, VotesByPlace } from "@/lib/features";
+import type { Verified } from "@/lib/placeStatus";
 import type { CheckItem, ReviewStatus } from "@/lib/verify";
 
 export const MAX_PHOTOS = 4;
@@ -20,6 +21,7 @@ export interface Review {
 export interface MapPoint {
   id: string;
   name: string;
+  address: string;
   lat: number;
   lng: number;
   photos: string[];
@@ -60,14 +62,20 @@ export const checkPhotos = (id: string) =>
   }).then((d) => d.review);
 
 export const fetchVotes = () =>
-  request<{ votes: VotesByPlace }>("/api/reviews/summary").then((d) => d.votes);
+  request<{ votes: VotesByPlace; verified: Record<string, Verified> }>("/api/reviews/summary");
+
+// Название и адрес по координатам: человек их не вводит
+export const fetchPlaceName = (lat: number, lng: number) =>
+  request<{ place: { name: string; address: string } | null }>(
+    `/api/place-name?lat=${lat}&lng=${lng}`
+  ).then((d) => d.place);
 
 export const fetchPoints = () =>
   request<{ points: MapPoint[] }>("/api/points").then((d) => d.points);
 
 export function sendReview(input: {
   placeId: string;
-  newPoint: { lat: number; lng: number; name: string } | null;
+  newPoint: { lat: number; lng: number } | null;
   browserId: string;
   author: string;
   text: string;
@@ -79,7 +87,6 @@ export function sendReview(input: {
   if (input.newPoint) {
     form.set("lat", String(input.newPoint.lat));
     form.set("lng", String(input.newPoint.lng));
-    form.set("pointName", input.newPoint.name);
   } else {
     form.set("placeId", input.placeId);
   }

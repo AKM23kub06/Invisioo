@@ -10,6 +10,7 @@ import {
   toPublic,
   type ReviewRow,
 } from "@/lib/reviewRows";
+import { placeName } from "@/lib/geocode";
 import { MAX_PHOTOS, MAX_REVIEW_LENGTH } from "@/lib/reviews";
 
 export const runtime = "nodejs";
@@ -91,7 +92,8 @@ export async function POST(req: NextRequest) {
   const newPoint = isNewPoint
     ? {
         id: `pt_${randomUUID()}`,
-        name: str("pointName").slice(0, 100) || "Точка на карте",
+        name: "Точка на карте", // настоящее название подставим перед записью
+        address: "",
         lat,
         lng,
       }
@@ -177,6 +179,12 @@ export async function POST(req: NextRequest) {
   }
 
   if (newPoint) {
+    const round = (v: number) => Math.round(v * 1e5) / 1e5;
+    const place = await placeName(round(lat), round(lng));
+    if (place) {
+      newPoint.name = place.name.slice(0, 100);
+      newPoint.address = place.address.slice(0, 200);
+    }
     const { error } = await db.from("map_points").insert(newPoint);
     if (error) {
       console.error("points INSERT", error);

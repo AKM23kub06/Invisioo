@@ -24,9 +24,6 @@ function Result({ name, mark }: { name: string; mark: Mark }) {
 
 export default function ReviewChecks({ review }: { review: Review }) {
   const { status, items, photoCheck, found } = review;
-  const extra = found.filter(
-    (d) => !items.some((i) => i.id === (d.cls === "stairs" ? "step_free" : d.cls))
-  );
 
   return (
     <div className="mt-2 space-y-1.5">
@@ -72,14 +69,21 @@ export default function ReviewChecks({ review }: { review: Review }) {
           ))}
         </ul>
       )}
+      {found.length > 0 && (
+        <p className="text-xs text-gray-700">
+          На фото:{" "}
+          {found
+            .map(
+              (d) =>
+                `${YOLO_LABELS[d.cls].toLowerCase()} — ${Math.round(d.confidence * 100)}%` +
+                (d.model ? ` (${d.model})` : "")
+            )
+            .join(", ")}
+        </p>
+      )}
       {photoCheck === "done" && found.length === 0 && (
         <p className="text-xs text-gray-700">
           ИИ проверил фото и не нашёл на них пандуса, лифта или других элементов.
-        </p>
-      )}
-      {extra.length > 0 && (
-        <p className="text-xs text-gray-700">
-          Ещё на фото: {extra.map((d) => YOLO_LABELS[d.cls]).join(", ")}
         </p>
       )}
     </div>

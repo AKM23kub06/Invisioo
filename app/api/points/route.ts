@@ -15,7 +15,7 @@ export async function GET() {
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await db
       .from("map_points_visible")
-      .select("id, name, lat, lng, photos")
+      .select("id, name, address, lat, lng, photos")
       .order("id")
       .range(from, from + PAGE - 1);
     if (error) {

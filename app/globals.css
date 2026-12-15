@@ -128,3 +128,18 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* Подпись района на карте */
+.leaflet-tooltip.district-label {
+  background: rgba(255, 255, 255, 0.88);
+  border: 0;
+  border-radius: 8px;
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  color: #111827;
+}
+.leaflet-tooltip.district-label::before {
+  display: none;
+}

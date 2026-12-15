@@ -43,7 +43,8 @@ export const YOLO_LABELS: Record<YoloClass, string> = {
   tactile_paving: "Тактильная плитка",
 };
 
-export type Detection = { cls: YoloClass; confidence: number };
+// model — чей ответ показан: той модели, что точнее для этого элемента
+export type Detection = { cls: YoloClass; confidence: number; model?: "YOLO" | "RT-DETR" };
 
 export type Answer = "yes" | "no";
 export type Answers = Partial<Record<FeatureId, Answer>>;

@@ -7,6 +7,10 @@ const nextConfig: NextConfig = {
       "./models/**",
       "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm}",
     ],
+    "/api/reviews/summary": [
+      "./models/**",
+      "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm}",
+    ],
     "/api/reviews/check": [
       "./models/**",
       "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm}",

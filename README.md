@@ -39,7 +39,7 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 
 Отзывы и фото хранятся в Supabase. Подключение (один раз):
 
-1. Supabase → SQL Editor → вставить `supabase/reviews.sql` → Run, затем так же `supabase/points.sql` и `supabase/checks.sql`.
+1. Supabase → SQL Editor → вставить `supabase/reviews.sql` → Run, затем так же `supabase/points.sql`, `supabase/checks.sql` и `supabase/places.sql`.
 2. Supabase → Settings → API Keys → скопировать секретный ключ (`service_role` или `sb_secret_…`).
 3. Vercel → Settings → Environment Variables → добавить `SUPABASE_SERVICE_ROLE_KEY` → сделать Redeploy.
 
@@ -67,3 +67,13 @@ yolo export model=best.pt format=onnx imgsz=512
 ```
 accessible_toilet, call_button, curb_cut, disabled_parking, elevator, ramp, stairs, tactile_paving
 ```
+
+## Цвет места, районы и зоны
+
+- Цвет места считает `lib/placeStatus.ts` только по проверенным отзывам. Нет их — у мест команды остаётся её оценка, у точек людей серый.
+- «Районы» — средняя доступность проверенных мест внутри границы района, нужно минимум три места.
+- «Зоны» — PINN из `lib/pinnField.ts`: сеть решает уравнение `u − L²∇²u = источник`. Обучение и метрики — в `ml/`.
+
+## Названия мест
+
+Название подставляется по координатам. Если в Vercel задан `DGIS_API_KEY` (ключ 2ГИС, platform.2gis.ru), берём из 2ГИС, иначе из OpenStreetMap.

@@ -27,19 +27,20 @@ export default function PlaceReviews({
   newPoint,
   browserId,
   onSaved,
+  onChecked,
   onOpenPhoto,
 }: {
   placeId: string;
-  newPoint: { lat: number; lng: number; name: string } | null; // точки ещё нет в базе
+  newPoint: { lat: number; lng: number } | null; // точки ещё нет в базе
   browserId: string | null;
   onSaved: (point: MapPoint | null) => void;
+  onChecked: () => void; // фото проверены, цвет места мог измениться
   onOpenPhoto: (src: string) => void;
 }) {
   const uid = useId();
   const [reviews, setReviews] = useState<Review[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [pointName, setPointName] = useState(newPoint?.name ?? "");
   const [author, setAuthor] = useState("");
   const [rating, setRating] = useState(0);
   const [text, setText] = useState("");
@@ -69,6 +70,11 @@ export default function PlaceReviews({
     };
   }, [placeId, isNew]);
 
+  const checkedRef = useRef(onChecked);
+  useEffect(() => {
+    checkedRef.current = onChecked;
+  });
+
   // Фото смотрит сервер, по одному отзыву за раз. Свежие идут первыми.
   const pendingId = reviews?.find((r) => r.photoCheck === "pending")?.id;
   useEffect(() => {
@@ -77,7 +83,10 @@ export default function PlaceReviews({
     const replace = (change: (r: Review) => Review) =>
       setReviews((prev) => prev?.map((r) => (r.id === pendingId ? change(r) : r)) ?? prev);
     checkPhotos(pendingId).then(
-      (checked) => alive && replace(() => checked),
+      (checked) => {
+        if (alive) replace(() => checked);
+        checkedRef.current();
+      },
       (e) => {
         console.error("Проверка фото:", e);
         // Следующий, кто откроет отзыв, запустит проверку снова
@@ -129,7 +138,7 @@ export default function PlaceReviews({
     try {
       const { review, point } = await sendReview({
         placeId,
-        newPoint: newPoint && { ...newPoint, name: pointName.trim() },
+        newPoint,
         browserId: browserId ?? "",
         author: author.trim(),
         text: text.trim(),
@@ -162,22 +171,6 @@ export default function PlaceReviews({
     <div className="space-y-3 text-sm">
       <div className="border rounded-xl p-3 bg-white space-y-3">
         <h4 className="font-semibold">Оставить отзыв</h4>
-
-        {isNew && (
-          <div>
-            <label htmlFor={`${uid}-point`} className="block text-xs text-gray-700 mb-1">
-              Что это за место? (можно не указывать)
-            </label>
-            <input
-              id={`${uid}-point`}
-              value={pointName}
-              maxLength={100}
-              onChange={(e) => setPointName(e.target.value)}
-              placeholder="Например: аптека на Абая, переход у метро"
-              className="w-full border rounded-lg px-3 py-2"
-            />
-          </div>
-        )}
 
         <div>
           <label htmlFor={`${uid}-name`} className="block text-xs text-gray-700 mb-1">

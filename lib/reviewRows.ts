@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { photoModel } from "@/lib/detector";
+import { photoVersion } from "@/lib/detector";
 import { FEATURE_IDS, type Answers, type Detection, type FeatureId } from "@/lib/features";
 import type { Review } from "@/lib/reviews";
 import { REVIEW_PHOTOS_BUCKET } from "@/lib/supabaseAdmin";
@@ -26,7 +26,7 @@ export type ReviewRow = {
   created_at: string;
 };
 
-const toAnswers = (yes: FeatureId[], no: FeatureId[]): Answers =>
+export const toAnswers = (yes: FeatureId[], no: FeatureId[]): Answers =>
   Object.fromEntries([...yes.map((f) => [f, "yes"]), ...no.map((f) => [f, "no"])]);
 
 // Если человек не отметил элемент, но написал о нём в тексте, берём ответ из текста.
@@ -56,8 +56,8 @@ export async function checkText(db: SupabaseClient, row: ReviewRow): Promise<Rev
 }
 
 export async function toPublic(db: SupabaseClient, r: ReviewRow): Promise<Review> {
-  const model = r.photos.length ? await photoModel() : null;
-  const checked = r.detections !== null && (!model || r.photo_model === model.version);
+  const version = r.photos.length ? await photoVersion() : null;
+  const checked = r.detections !== null && (!version || r.photo_model === version);
   const { status, items } = verify(
     toAnswers(r.features_yes, r.features_no),
     r.text_answers,
@@ -70,7 +70,7 @@ export async function toPublic(db: SupabaseClient, r: ReviewRow): Promise<Review
     text: r.body,
     status,
     items,
-    photoCheck: !r.photos.length ? "none" : checked ? "done" : model ? "pending" : "waiting",
+    photoCheck: !r.photos.length ? "none" : checked ? "done" : version ? "pending" : "waiting",
     found: r.detections ?? [],
     createdAt: r.created_at,
     photos: r.photos.map(

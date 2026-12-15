@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { detect, photoModel } from "@/lib/detector";
+import { detect, photoVersion } from "@/lib/detector";
 import { REVIEW_COLUMNS, toPublic, type ReviewRow } from "@/lib/reviewRows";
 import { getSupabaseAdmin, REVIEW_PHOTOS_BUCKET } from "@/lib/supabaseAdmin";
 
@@ -29,8 +29,8 @@ export async function POST(req: NextRequest) {
   if (!data) return fail("not_found", 404);
 
   let row = data as ReviewRow;
-  const model = await photoModel();
-  if (model && row.photos.length && row.photo_model !== model.version) {
+  const version = await photoVersion();
+  if (version && row.photos.length && row.photo_model !== version) {
     const photos: Uint8Array[] = [];
     for (const path of row.photos) {
       const file = await db.storage.from(REVIEW_PHOTOS_BUCKET).download(path);
@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
       }
       photos.push(new Uint8Array(await file.data.arrayBuffer()));
     }
-    const fields = { detections: await detect(photos), photo_model: model.version };
+    const fields = { detections: await detect(photos), photo_model: version };
     const saved = await db.from("place_reviews").update(fields).eq("id", id);
     if (saved.error) {
       console.error("check UPDATE", saved.error);
