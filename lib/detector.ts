@@ -20,7 +20,7 @@ const YOLO_MIN: Record<YoloClass, number> = {
   tactile_paving: 0.35,
 };
 const RTDETR_MIN: Record<YoloClass, number> = {
-  accessible_toilet: 0.65,
+  accessible_toilet: 0.8, // путала с табличкой кнопки вызова, уверенность 0,70
   call_button: 0.65,
   curb_cut: 1.1,
   disabled_parking: 0.8, // на вывесках магазинов ошибалась с уверенностью до 0,73
@@ -38,9 +38,11 @@ const yolo = once(() => loadModel(YOLO_FILE));
 const rtdetr = once(() => loadModel(RTDETR_FILE));
 const versions = once(() => Promise.all([YOLO_FILE, RTDETR_FILE].map(modelVersion)));
 
-// Версия проверки. Сменилась модель — старые фото перепроверятся. null — моделей ещё нет.
+// Версия проверки. Сменилась модель или пороги (тогда поднять THRESHOLDS) — старые фото перепроверятся. null — моделей ещё нет.
+const THRESHOLDS = "2";
 export async function photoVersion(): Promise<string | null> {
-  return (await versions()).filter(Boolean).join("+") || null;
+  const files = (await versions()).filter(Boolean);
+  return files.length ? [...files, THRESHOLDS].join("+") : null;
 }
 
 // null — моделей ещё нет; [] — посмотрели и ничего не нашли.
