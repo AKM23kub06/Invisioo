@@ -1,13 +1,14 @@
 import "server-only";
 import sharp from "sharp";
 import { YOLO_CLASSES, type Detection, type YoloClass } from "@/lib/features";
-import { loadModel, once, type Model } from "@/lib/models";
+import { loadModel, modelVersion, once, type Model } from "@/lib/models";
 
 const SIZE = 512; // как в датасете
 
-// Фото смотрят обе модели. Для каждого элемента берём ответ той, что точнее на проверочных фото.
+// Фото смотрят обе модели, в отзыв идёт ответ той, что точнее. На 344 проверочных фото YOLO
+// точнее или наравне по всем элементам, поэтому первое слово за ней. RT-DETR дополняет: если
+// YOLO элемент не увидела, верим RT-DETR, но только при высокой уверенности (сравнение — models/README.md).
 // Пороги — с какой уверенности верим. Больше единицы — не верим совсем.
-// Таблички и парковка строже: на вывесках модели их путают.
 const YOLO_MIN: Record<YoloClass, number> = {
   accessible_toilet: 0.6,
   call_button: 0.7,
@@ -18,17 +19,28 @@ const YOLO_MIN: Record<YoloClass, number> = {
   stairs: 0.35,
   tactile_paving: 0.35,
 };
-const RTDETR_MIN: Partial<Record<YoloClass, number>> = {};
+const RTDETR_MIN: Record<YoloClass, number> = {
+  accessible_toilet: 0.65,
+  call_button: 0.65,
+  curb_cut: 1.1,
+  disabled_parking: 0.8, // на вывесках магазинов ошибалась с уверенностью до 0,73
+  elevator: 0.8,
+  ramp: 0.7,
+  stairs: 0.7,
+  tactile_paving: 0.75,
+};
 
 type Scores = Float32Array; // лучшая уверенность по каждому классу
 
-const yolo = once(() => loadModel("invisioo-yolo.onnx"));
-const rtdetr = once(() => loadModel("invisioo-rtdetr.onnx"));
+const YOLO_FILE = "invisioo-yolo.onnx";
+const RTDETR_FILE = "invisioo-rtdetr.onnx";
+const yolo = once(() => loadModel(YOLO_FILE));
+const rtdetr = once(() => loadModel(RTDETR_FILE));
+const versions = once(() => Promise.all([YOLO_FILE, RTDETR_FILE].map(modelVersion)));
 
 // Версия проверки. Сменилась модель — старые фото перепроверятся. null — моделей ещё нет.
 export async function photoVersion(): Promise<string | null> {
-  const found = (await Promise.all([yolo(), rtdetr()])).filter((m) => m !== null);
-  return found.length ? found.map((m) => m.version).join("+") : null;
+  return (await versions()).filter(Boolean).join("+") || null;
 }
 
 // null — моделей ещё нет; [] — посмотрели и ничего не нашли.
@@ -36,21 +48,24 @@ export async function detect(photos: Uint8Array[]): Promise<Detection[] | null> 
   const [y, r] = await Promise.all([yolo(), rtdetr()]);
   if (!y && !r) return null;
 
-  const best = new Map<YoloClass, Detection>();
+  const byYolo: Scores[] = [];
+  const byRtdetr: Scores[] = [];
   for (const photo of photos) {
     const pixels = await toTensor(photo);
-    const byYolo = y && (await run(y, pixels));
-    const byRtdetr = r && (await run(r, pixels));
-    YOLO_CLASSES.forEach((cls, c) => {
-      const min = byRtdetr ? RTDETR_MIN[cls] : undefined;
-      const model = min !== undefined ? "RT-DETR" : "YOLO";
-      const confidence = (min !== undefined ? byRtdetr : byYolo)?.[c] ?? 0;
-      if (confidence < (min ?? YOLO_MIN[cls])) return;
-      if (confidence > (best.get(cls)?.confidence ?? 0))
-        best.set(cls, { cls, confidence: +confidence.toFixed(3), model });
-    });
+    if (y) byYolo.push(await run(y, pixels));
+    if (r) byRtdetr.push(await run(r, pixels));
   }
-  return [...best.values()].sort((a, b) => b.confidence - a.confidence);
+
+  const found: Detection[] = [];
+  YOLO_CLASSES.forEach((cls, c) => {
+    const top = (scores: Scores[]) => Math.max(0, ...scores.map((s) => s[c]));
+    const add = (model: Detection["model"], score: number) =>
+      found.push({ cls, confidence: +score.toFixed(3), model });
+    const [ys, rs] = [top(byYolo), top(byRtdetr)];
+    if (ys >= YOLO_MIN[cls]) add("YOLO", ys);
+    else if (rs >= RTDETR_MIN[cls]) add("RT-DETR", rs);
+  });
+  return found.sort((a, b) => b.confidence - a.confidence);
 }
 
 async function run({ ort, session }: Model, pixels: Float32Array): Promise<Scores> {

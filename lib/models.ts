@@ -33,14 +33,21 @@ export async function readModelFile(name: string): Promise<Buffer | null> {
   }
 }
 
-// null — файла модели нет. Версия меняется вместе с файлом, и старые отзывы перепроверяются.
+const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex").slice(0, 8);
+
+// Версия меняется вместе с файлом, и старые отзывы перепроверяются. Саму модель не загружаем.
+export async function modelVersion(name: string): Promise<string | null> {
+  const bytes = await readModelFile(name);
+  return bytes && hash(bytes);
+}
+
+// null — файла модели нет.
 export async function loadModel(name: string): Promise<Model | null> {
   const bytes = await readModelFile(name);
   if (!bytes) return null;
   const ort = await loadOrt();
   const session = await ort.InferenceSession.create(new Uint8Array(bytes));
-  const version = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
-  return { ort, session, version };
+  return { ort, session, version: hash(bytes) };
 }
 
 // Загружаем один раз на процесс; после ошибки даём попробовать снова.
