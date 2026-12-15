@@ -72,6 +72,11 @@ export default function ReviewChecks({ review }: { review: Review }) {
           ))}
         </ul>
       )}
+      {photoCheck === "done" && found.length === 0 && (
+        <p className="text-xs text-gray-700">
+          ИИ проверил фото и не нашёл на них пандуса, лифта или других элементов.
+        </p>
+      )}
       {extra.length > 0 && (
         <p className="text-xs text-gray-700">
           Ещё на фото: {extra.map((d) => YOLO_LABELS[d.cls]).join(", ")}
