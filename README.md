@@ -39,22 +39,29 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 
 Отзывы и фото хранятся в Supabase. Подключение (один раз):
 
-1. Supabase → SQL Editor → вставить `supabase/reviews.sql` → Run, затем так же `supabase/points.sql`.
+1. Supabase → SQL Editor → вставить `supabase/reviews.sql` → Run, затем так же `supabase/points.sql` и `supabase/checks.sql`.
 2. Supabase → Settings → API Keys → скопировать секретный ключ (`service_role` или `sb_secret_…`).
 3. Vercel → Settings → Environment Variables → добавить `SUPABASE_SERVICE_ROLE_KEY` → сделать Redeploy.
 
 Секретный ключ нельзя класть в GitHub и называть с `NEXT_PUBLIC_`.
 Скрыть плохой отзыв: таблица `place_reviews`, поле `hidden` = `true`.
 
-## YOLO-модель
+## Проверка отзывов моделями
 
-Пока файла модели нет, отзывы с фото работают без подсказок ИИ. Когда модель обучена:
+Каждый отзыв проверяется на сервере двумя моделями из папки `models/`:
+
+- `invisioo-yolo.onnx` — ищет элементы доступности на фото;
+- `invisioo-text.onnx` и `invisioo-text-vocab.txt` — понимают из текста, что есть и чего нет.
+
+Нет YOLO — у отзыва будет «Фото ждёт проверки». Нет модели текста — его разбирают правила из `lib/textRules.ts`.
+После замены файла модели старые отзывы перепроверяются сами, когда их открывают.
+
+YOLO переводится в нужный формат так:
 
 ```bash
 yolo export model=best.pt format=onnx imgsz=640
 ```
 
-Переименовать `best.onnx` в `invisioo-yolo.onnx` и положить в `public/models/`.
 Порядок классов в `data.yaml` должен совпадать с `YOLO_CLASSES` в `lib/features.ts`:
 
 ```

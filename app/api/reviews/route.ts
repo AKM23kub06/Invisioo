@@ -2,10 +2,18 @@ import { createHash, randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { getSupabaseAdmin, REVIEW_PHOTOS_BUCKET } from "@/lib/supabaseAdmin";
-import { isFeatureId, YOLO_CLASSES, type Detection } from "@/lib/features";
+import { FEATURE_IDS, type Answers } from "@/lib/features";
+import {
+  checkText,
+  REVIEW_COLUMNS,
+  textFields,
+  toPublic,
+  type ReviewRow,
+} from "@/lib/reviewRows";
 import { MAX_PHOTOS, MAX_REVIEW_LENGTH } from "@/lib/reviews";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const MAX_PHOTO_BYTES = 1024 * 1024;
 const HOUR = 60 * 60 * 1000;
@@ -33,52 +41,6 @@ function parseJson(raw: FormDataEntryValue | null): unknown {
   }
 }
 
-function cleanDetections(raw: unknown): Detection[] | null {
-  if (!Array.isArray(raw)) return null;
-  return raw
-    .filter(
-      (d) =>
-        d &&
-        (YOLO_CLASSES as readonly string[]).includes(d.cls) &&
-        typeof d.confidence === "number" &&
-        d.confidence >= 0 &&
-        d.confidence <= 1
-    )
-    .slice(0, 50)
-    .map((d) => ({ cls: d.cls, confidence: +d.confidence.toFixed(3) }));
-}
-
-const PUBLIC_COLUMNS =
-  "id, author_name, rating, body, features_yes, features_no, photos, detections, created_at";
-
-type Row = {
-  id: string;
-  author_name: string;
-  rating: number;
-  body: string;
-  features_yes: string[];
-  features_no: string[];
-  photos: string[];
-  detections: Detection[] | null;
-  created_at: string;
-};
-
-type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
-
-const toPublic = (db: Admin, r: Row) => ({
-  id: r.id,
-  author: r.author_name,
-  rating: r.rating,
-  text: r.body,
-  yes: r.features_yes,
-  no: r.features_no,
-  detections: r.detections,
-  createdAt: r.created_at,
-  photos: r.photos.map(
-    (p) => db.storage.from(REVIEW_PHOTOS_BUCKET).getPublicUrl(p).data.publicUrl
-  ),
-});
-
 export async function GET(req: NextRequest) {
   const placeId = req.nextUrl.searchParams.get("placeId");
   if (!placeId) return fail("place_required", 400);
@@ -88,7 +50,7 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await db
     .from("place_reviews")
-    .select(PUBLIC_COLUMNS)
+    .select(REVIEW_COLUMNS)
     .eq("place_id", placeId)
     .eq("hidden", false)
     .order("created_at", { ascending: false })
@@ -98,9 +60,10 @@ export async function GET(req: NextRequest) {
     console.error("reviews GET", error);
     return fail("db_error", 500);
   }
-  return NextResponse.json({
-    reviews: (data as Row[]).map((r) => toPublic(db, r)),
-  });
+  const reviews = [];
+  for (const row of data as ReviewRow[])
+    reviews.push(await toPublic(db, await checkText(db, row)));
+  return NextResponse.json({ reviews });
 }
 
 export async function POST(req: NextRequest) {
@@ -144,12 +107,13 @@ export async function POST(req: NextRequest) {
   if (!Number.isInteger(rating) || rating < 1 || rating > 5)
     return fail("bad_rating", 400);
 
-  const answers = (parseJson(form.get("answers")) ?? {}) as Record<
-    string,
-    unknown
-  >;
-  const pick = (a: string) =>
-    Object.keys(answers).filter((k) => isFeatureId(k) && answers[k] === a);
+  const sent = (parseJson(form.get("answers")) ?? {}) as Record<string, unknown>;
+  const claims: Answers = {};
+  for (const f of FEATURE_IDS) {
+    const a = sent[f];
+    if (a === "yes" || a === "no") claims[f] = a;
+  }
+  const checked = await textFields(text, claims);
 
   // Email берём из подписанной сессии, а не из формы: форму можно подделать.
   const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
@@ -231,12 +195,10 @@ export async function POST(req: NextRequest) {
       ip_key: ipKey,
       rating,
       body: text,
-      features_yes: pick("yes"),
-      features_no: pick("no"),
       photos: paths,
-      detections: cleanDetections(parseJson(form.get("detections"))),
+      ...checked,
     })
-    .select(PUBLIC_COLUMNS)
+    .select(REVIEW_COLUMNS)
     .single();
 
   if (error) {
@@ -244,7 +206,7 @@ export async function POST(req: NextRequest) {
     await cleanup();
     return fail("db_error", 500);
   }
-  const review = toPublic(db, data as Row);
+  const review = await toPublic(db, data as ReviewRow);
   return NextResponse.json(
     { review, point: newPoint && { ...newPoint, photos: review.photos } },
     { status: 201 }

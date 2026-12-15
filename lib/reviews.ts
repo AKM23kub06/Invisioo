@@ -1,4 +1,5 @@
-import type { Answers, Detection, FeatureId, VotesByPlace } from "@/lib/features";
+import type { Answers, Detection, VotesByPlace } from "@/lib/features";
+import type { CheckItem, ReviewStatus } from "@/lib/verify";
 
 export const MAX_PHOTOS = 4;
 export const MAX_REVIEW_LENGTH = 2000;
@@ -8,10 +9,11 @@ export interface Review {
   author: string;
   rating: number;
   text: string;
-  yes: FeatureId[];
-  no: FeatureId[];
+  status: ReviewStatus;
+  items: CheckItem[];
   photos: string[];
-  detections: Detection[] | null;
+  photoCheck: "none" | "waiting" | "pending" | "done"; // waiting — модели ещё нет
+  found: Detection[];
   createdAt: string;
 }
 
@@ -49,6 +51,14 @@ export const fetchReviews = (placeId: string) =>
     `/api/reviews?placeId=${encodeURIComponent(placeId)}`
   ).then((d) => d.reviews);
 
+// Просит сервер посмотреть фото отзыва моделью
+export const checkPhotos = (id: string) =>
+  request<{ review: Review }>("/api/reviews/check", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+  }).then((d) => d.review);
+
 export const fetchVotes = () =>
   request<{ votes: VotesByPlace }>("/api/reviews/summary").then((d) => d.votes);
 
@@ -64,7 +74,6 @@ export function sendReview(input: {
   rating: number;
   answers: Answers;
   photos: Blob[];
-  detections: Detection[] | null;
 }) {
   const form = new FormData();
   if (input.newPoint) {
@@ -79,7 +88,6 @@ export function sendReview(input: {
   form.set("text", input.text);
   form.set("rating", String(input.rating));
   form.set("answers", JSON.stringify(input.answers));
-  if (input.detections) form.set("detections", JSON.stringify(input.detections));
   input.photos.forEach((p, i) => form.append("photos", p, `${i + 1}.jpg`));
   return request<{ review: Review; point: MapPoint | null }>("/api/reviews", {
     method: "POST",

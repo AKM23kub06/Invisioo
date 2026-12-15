@@ -48,16 +48,6 @@ export type Detection = { cls: YoloClass; confidence: number };
 export type Answer = "yes" | "no";
 export type Answers = Partial<Record<FeatureId, Answer>>;
 
-// stairs — это барьер, а не удобство: найденные ступени означают «входа без ступеней нет».
-export function answersFromDetections(found: Detection[]): Answers {
-  const out: Answers = {};
-  for (const d of found) {
-    if (d.cls === "stairs") out.step_free = "no";
-    else out[d.cls] = "yes";
-  }
-  return out;
-}
-
 export type VoteCount = { yes: number; no: number };
 export type PlaceVotes = Partial<Record<FeatureId, VoteCount>>;
 export type VotesByPlace = Record<string, PlaceVotes>;

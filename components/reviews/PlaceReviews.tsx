@@ -4,15 +4,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Camera, Star, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import FeatureIcon from "@/components/ui/FeatureIcon";
+import ReviewChecks from "@/components/reviews/ReviewChecks";
+import { FEATURES, type Answers } from "@/lib/features";
 import {
-  answersFromDetections,
-  FEATURES,
-  YOLO_LABELS,
-  type Answers,
-  type Detection,
-  type FeatureId,
-} from "@/lib/features";
-import {
+  checkPhotos,
   compressPhoto,
   fetchReviews,
   MAX_PHOTOS,
@@ -22,28 +17,10 @@ import {
   type Review,
 } from "@/lib/reviews";
 
-type Photo = {
-  key: string;
-  blob: Blob;
-  url: string;
-  ai: "running" | "done" | "no_model" | "error";
-  found: Detection[];
-};
-
-const labelOf = (id: FeatureId) => FEATURES.find((f) => f.id === id)?.label ?? id;
+type Photo = { key: string; blob: Blob; url: string };
 
 const errorText = (e: unknown) =>
   e instanceof Error ? e.message : "Что-то пошло не так. Попробуйте ещё раз.";
-
-// Одно и то же с нескольких фото — один раз, с лучшей уверенностью.
-function mergeFound(photos: Photo[]): Detection[] {
-  const best = new Map<string, Detection>();
-  for (const d of photos.flatMap((p) => p.found)) {
-    const prev = best.get(d.cls);
-    if (!prev || d.confidence > prev.confidence) best.set(d.cls, d);
-  }
-  return [...best.values()];
-}
 
 export default function PlaceReviews({
   placeId,
@@ -66,7 +43,7 @@ export default function PlaceReviews({
   const [author, setAuthor] = useState("");
   const [rating, setRating] = useState(0);
   const [text, setText] = useState("");
-  const [manual, setManual] = useState<Partial<Record<FeatureId, "yes" | "no" | "skip">>>({});
+  const [answers, setAnswers] = useState<Answers>({});
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -92,16 +69,25 @@ export default function PlaceReviews({
     };
   }, [placeId, isNew]);
 
-  // Подсказки ИИ заполняют пустые ответы. Ответ человека всегда важнее.
-  const found = mergeFound(photos);
-  const suggested = answersFromDetections(found);
-  const answers: Answers = {};
-  for (const { id } of FEATURES) {
-    const a = manual[id] ?? suggested[id];
-    if (a === "yes" || a === "no") answers[id] = a;
-  }
-
-  const checking = photos.some((p) => p.ai === "running");
+  // Фото смотрит сервер, по одному отзыву за раз. Свежие идут первыми.
+  const pendingId = reviews?.find((r) => r.photoCheck === "pending")?.id;
+  useEffect(() => {
+    if (!pendingId) return;
+    let alive = true;
+    const replace = (change: (r: Review) => Review) =>
+      setReviews((prev) => prev?.map((r) => (r.id === pendingId ? change(r) : r)) ?? prev);
+    checkPhotos(pendingId).then(
+      (checked) => alive && replace(() => checked),
+      (e) => {
+        console.error("Проверка фото:", e);
+        // Следующий, кто откроет отзыв, запустит проверку снова
+        if (alive) replace((r) => ({ ...r, photoCheck: "waiting" }));
+      }
+    );
+    return () => {
+      alive = false;
+    };
+  }, [pendingId]);
 
   const addPhotos = async (files: File[]) => {
     setMessage(null);
@@ -120,22 +106,10 @@ export default function PlaceReviews({
         });
         continue;
       }
-      const key = crypto.randomUUID();
       setPhotos((prev) => [
         ...prev,
-        { key, blob, url: URL.createObjectURL(blob), ai: "running", found: [] },
+        { key: crypto.randomUUID(), blob, url: URL.createObjectURL(blob) },
       ]);
-      const patch = (p: Partial<Photo>) =>
-        setPhotos((prev) => prev.map((x) => (x.key === key ? { ...x, ...p } : x)));
-      import("@/lib/detector")
-        .then((m) => m.detect(blob))
-        .then(
-          (d) => patch(d ? { ai: "done", found: d } : { ai: "no_model" }),
-          (e) => {
-            console.error("YOLO:", e);
-            patch({ ai: "error" });
-          }
-        );
     }
   };
 
@@ -162,7 +136,6 @@ export default function PlaceReviews({
         rating,
         answers,
         photos: photos.map((p) => p.blob),
-        detections: photos.some((p) => p.ai === "done") ? found : null,
       });
       setReviews((prev) => [review, ...(prev ?? [])]);
       setLoadError(null);
@@ -170,7 +143,7 @@ export default function PlaceReviews({
       setPhotos([]);
       setText("");
       setRating(0);
-      setManual({});
+      setAnswers({});
       setMessage({
         ok: true,
         text: point
@@ -298,25 +271,6 @@ export default function PlaceReviews({
               </label>
             )}
           </div>
-          <div aria-live="polite" className="text-xs mt-1.5 text-gray-700">
-            {checking && "ИИ смотрит фото…"}
-            {!checking && found.length > 0 && (
-              <>
-                ИИ нашёл на фото:{" "}
-                {found
-                  .map((d) => `${YOLO_LABELS[d.cls]} (${Math.round(d.confidence * 100)}%)`)
-                  .join(", ")}
-                . Проверьте ответы ниже.
-              </>
-            )}
-            {!checking &&
-              found.length === 0 &&
-              photos.some((p) => p.ai === "done") &&
-              "ИИ ничего не узнал на фото. Отметьте сами."}
-            {!checking &&
-              photos.some((p) => p.ai === "error") &&
-              " Не все фото удалось проверить ИИ, отзыв всё равно можно отправить."}
-          </div>
         </div>
 
         <fieldset>
@@ -338,7 +292,7 @@ export default function PlaceReviews({
                       aria-label={`${f.label}: ${word.toLowerCase()}`}
                       aria-pressed={on}
                       onClick={() =>
-                        setManual((prev) => ({ ...prev, [f.id]: on ? "skip" : a }))
+                        setAnswers((prev) => ({ ...prev, [f.id]: on ? undefined : a }))
                       }
                       className={`min-w-12 px-2 py-1.5 rounded-lg border text-xs ${
                         on
@@ -359,7 +313,7 @@ export default function PlaceReviews({
 
         <Button
           className="w-full bg-[#177ee1] hover:bg-[#0f6ac4] text-white rounded-xl"
-          disabled={sending || checking}
+          disabled={sending}
           onClick={submit}
         >
           {sending ? "Сохраняем…" : "Отправить отзыв"}
@@ -399,12 +353,7 @@ export default function PlaceReviews({
             {new Date(r.createdAt).toLocaleDateString("ru-RU")}
           </time>
           <p className="mt-1 whitespace-pre-wrap break-words">{r.text}</p>
-          {r.yes.length > 0 && (
-            <p className="mt-1 text-xs text-green-800">Есть: {r.yes.map(labelOf).join(", ")}</p>
-          )}
-          {r.no.length > 0 && (
-            <p className="mt-1 text-xs text-red-800">Нет: {r.no.map(labelOf).join(", ")}</p>
-          )}
+          <ReviewChecks review={r} />
           {r.photos.length > 0 && (
             <div className="mt-2 flex gap-2 overflow-x-auto">
               {r.photos.map((src, i) => (

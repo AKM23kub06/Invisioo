@@ -1,7 +1,18 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Модели и движок читаются с диска, поэтому их надо явно положить рядом с функциями
+  outputFileTracingIncludes: {
+    "/api/reviews": [
+      "./models/**",
+      "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm}",
+    ],
+    "/api/reviews/check": [
+      "./models/**",
+      "./node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm}",
+    ],
+  },
+  serverExternalPackages: ["onnxruntime-web"],
 };
 
 export default nextConfig;
