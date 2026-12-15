@@ -119,7 +119,22 @@ export async function POST(req: NextRequest) {
     return typeof v === "string" ? v.trim() : "";
   };
 
-  const placeId = str("placeId");
+  // Либо отзыв к готовому месту, либо новая точка: тогда приходят координаты.
+  const isNewPoint = form.has("lat") || form.has("lng");
+  const lat = Number(str("lat") || NaN);
+  const lng = Number(str("lng") || NaN);
+  if (isNewPoint && !(Math.abs(lat) <= 90 && Math.abs(lng) <= 180))
+    return fail("bad_point", 400);
+  const newPoint = isNewPoint
+    ? {
+        id: `pt_${randomUUID()}`,
+        name: str("pointName").slice(0, 100) || "Точка на карте",
+        lat,
+        lng,
+      }
+    : null;
+
+  const placeId = newPoint?.id ?? str("placeId");
   const text = str("text");
   const rating = Number(str("rating"));
   const browserId = str("browserId");
@@ -181,6 +196,7 @@ export async function POST(req: NextRequest) {
   const paths: string[] = [];
   const cleanup = async () => {
     if (paths.length) await bucket.remove(paths);
+    if (newPoint) await db.from("map_points").delete().eq("id", newPoint.id);
   };
 
   for (const [i, bytes] of photos.entries()) {
@@ -194,6 +210,15 @@ export async function POST(req: NextRequest) {
       return fail("photo_upload_failed", 500);
     }
     paths.push(path);
+  }
+
+  if (newPoint) {
+    const { error } = await db.from("map_points").insert(newPoint);
+    if (error) {
+      console.error("points INSERT", error);
+      await cleanup();
+      return fail("db_error", 500);
+    }
   }
 
   const { data, error } = await db
@@ -219,5 +244,9 @@ export async function POST(req: NextRequest) {
     await cleanup();
     return fail("db_error", 500);
   }
-  return NextResponse.json({ review: toPublic(db, data as Row) }, { status: 201 });
+  const review = toPublic(db, data as Row);
+  return NextResponse.json(
+    { review, point: newPoint && { ...newPoint, photos: review.photos } },
+    { status: 201 }
+  );
 }

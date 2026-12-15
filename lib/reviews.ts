@@ -15,6 +15,14 @@ export interface Review {
   createdAt: string;
 }
 
+export interface MapPoint {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  photos: string[];
+}
+
 const MESSAGES: Record<string, string> = {
   not_configured: "База отзывов ещё не подключена. Сообщите команде INvisioo.",
   too_many_reviews: "Слишком много отзывов за час. Попробуйте позже.",
@@ -44,8 +52,12 @@ export const fetchReviews = (placeId: string) =>
 export const fetchVotes = () =>
   request<{ votes: VotesByPlace }>("/api/reviews/summary").then((d) => d.votes);
 
+export const fetchPoints = () =>
+  request<{ points: MapPoint[] }>("/api/points").then((d) => d.points);
+
 export function sendReview(input: {
   placeId: string;
+  newPoint: { lat: number; lng: number; name: string } | null;
   browserId: string;
   author: string;
   text: string;
@@ -55,7 +67,13 @@ export function sendReview(input: {
   detections: Detection[] | null;
 }) {
   const form = new FormData();
-  form.set("placeId", input.placeId);
+  if (input.newPoint) {
+    form.set("lat", String(input.newPoint.lat));
+    form.set("lng", String(input.newPoint.lng));
+    form.set("pointName", input.newPoint.name);
+  } else {
+    form.set("placeId", input.placeId);
+  }
   form.set("browserId", input.browserId);
   form.set("author", input.author);
   form.set("text", input.text);
@@ -63,10 +81,10 @@ export function sendReview(input: {
   form.set("answers", JSON.stringify(input.answers));
   if (input.detections) form.set("detections", JSON.stringify(input.detections));
   input.photos.forEach((p, i) => form.append("photos", p, `${i + 1}.jpg`));
-  return request<{ review: Review }>("/api/reviews", {
+  return request<{ review: Review; point: MapPoint | null }>("/api/reviews", {
     method: "POST",
     body: form,
-  }).then((d) => d.review);
+  });
 }
 
 // Уменьшает фото до отправки. Перерисовка заодно стирает из файла GPS и модель телефона.

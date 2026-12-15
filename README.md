@@ -39,7 +39,7 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 
 Отзывы и фото хранятся в Supabase. Подключение (один раз):
 
-1. Supabase → SQL Editor → вставить `supabase/reviews.sql` → Run.
+1. Supabase → SQL Editor → вставить `supabase/reviews.sql` → Run, затем так же `supabase/points.sql`.
 2. Supabase → Settings → API Keys → скопировать секретный ключ (`service_role` или `sb_secret_…`).
 3. Vercel → Settings → Environment Variables → добавить `SUPABASE_SERVICE_ROLE_KEY` → сделать Redeploy.
 

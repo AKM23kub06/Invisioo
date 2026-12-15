@@ -18,6 +18,7 @@ import {
   MAX_PHOTOS,
   MAX_REVIEW_LENGTH,
   sendReview,
+  type MapPoint,
   type Review,
 } from "@/lib/reviews";
 
@@ -46,19 +47,22 @@ function mergeFound(photos: Photo[]): Detection[] {
 
 export default function PlaceReviews({
   placeId,
+  newPoint,
   browserId,
   onSaved,
   onOpenPhoto,
 }: {
   placeId: string;
+  newPoint: { lat: number; lng: number; name: string } | null; // точки ещё нет в базе
   browserId: string | null;
-  onSaved: () => void;
+  onSaved: (point: MapPoint | null) => void;
   onOpenPhoto: (src: string) => void;
 }) {
   const uid = useId();
   const [reviews, setReviews] = useState<Review[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [pointName, setPointName] = useState(newPoint?.name ?? "");
   const [author, setAuthor] = useState("");
   const [rating, setRating] = useState(0);
   const [text, setText] = useState("");
@@ -76,16 +80,17 @@ export default function PlaceReviews({
     []
   );
 
+  const isNew = newPoint !== null;
   useEffect(() => {
     let alive = true;
-    fetchReviews(placeId).then(
+    (isNew ? Promise.resolve([]) : fetchReviews(placeId)).then(
       (r) => alive && setReviews(r),
       (e) => alive && setLoadError(errorText(e))
     );
     return () => {
       alive = false;
     };
-  }, [placeId]);
+  }, [placeId, isNew]);
 
   // Подсказки ИИ заполняют пустые ответы. Ответ человека всегда важнее.
   const found = mergeFound(photos);
@@ -148,8 +153,9 @@ export default function PlaceReviews({
     setSending(true);
     setMessage(null);
     try {
-      const review = await sendReview({
+      const { review, point } = await sendReview({
         placeId,
+        newPoint: newPoint && { ...newPoint, name: pointName.trim() },
         browserId: browserId ?? "",
         author: author.trim(),
         text: text.trim(),
@@ -165,8 +171,13 @@ export default function PlaceReviews({
       setText("");
       setRating(0);
       setManual({});
-      setMessage({ ok: true, text: "Спасибо! Отзыв сохранён, его видят все." });
-      onSaved();
+      setMessage({
+        ok: true,
+        text: point
+          ? "Спасибо! Точка появилась на карте, отзыв видят все."
+          : "Спасибо! Отзыв сохранён, его видят все.",
+      });
+      onSaved(point);
     } catch (e) {
       setMessage({ ok: false, text: errorText(e) });
     } finally {
@@ -178,6 +189,22 @@ export default function PlaceReviews({
     <div className="space-y-3 text-sm">
       <div className="border rounded-xl p-3 bg-white space-y-3">
         <h4 className="font-semibold">Оставить отзыв</h4>
+
+        {isNew && (
+          <div>
+            <label htmlFor={`${uid}-point`} className="block text-xs text-gray-700 mb-1">
+              Что это за место? (можно не указывать)
+            </label>
+            <input
+              id={`${uid}-point`}
+              value={pointName}
+              maxLength={100}
+              onChange={(e) => setPointName(e.target.value)}
+              placeholder="Например: аптека на Абая, переход у метро"
+              className="w-full border rounded-lg px-3 py-2"
+            />
+          </div>
+        )}
 
         <div>
           <label htmlFor={`${uid}-name`} className="block text-xs text-gray-700 mb-1">

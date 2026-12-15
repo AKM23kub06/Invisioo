@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, useRef } from "react";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Search, Pencil, Save, Trash2 } from "lucide-react";
+import { Search, Pencil, Save, Trash2, X } from "lucide-react";
 import {
   MapContainer,
   TileLayer,
@@ -29,7 +29,11 @@ import {
   type FeatureId,
   type VotesByPlace,
 } from "@/lib/features";
-import { fetchVotes } from "@/lib/reviews";
+import { fetchPoints, fetchVotes, type MapPoint } from "@/lib/reviews";
+
+const DRAFT_ID = "draft"; // точка, на которую нажали, но отзыв ещё не отправили
+const NEAR_METERS = 25;
+const STORAGE_KEY_HINT = "invisioo_hint_tap";
 import { signIn, signOut, useSession } from "next-auth/react";
 
 // ----- Persistent storage (localStorage) -----
@@ -57,7 +61,8 @@ function savePlacesToStorage(places: Place[]) {
 
 type AccessCategoryId = (typeof ACCESS_CATEGORIES)[number]["id"];
 
-type PlaceStatus = "accessible" | "partial" | "not";
+// people — точку поставили люди, команда её не проверяла
+type PlaceStatus = "accessible" | "partial" | "not" | "people";
 type PlaceStatusFilter = PlaceStatus | "all";
 
 type UiStatePersist = {
@@ -554,7 +559,26 @@ const hasBaseFeature = (p: Place, id: FeatureId) =>
   (p.features ?? INITIAL_FEATURES.get(p.id) ?? []).includes(id);
 
 const pinColor = (s: PlaceStatus) =>
-  s === "accessible" ? "#16a34a" : s === "partial" ? "#f59e0b" : "#ef4444";
+  s === "people"
+    ? "#177ee1"
+    : s === "accessible"
+    ? "#16a34a"
+    : s === "partial"
+    ? "#f59e0b"
+    : "#ef4444";
+
+const pointToPlace = (p: MapPoint): Place => ({
+  id: p.id,
+  name: p.name,
+  category: "Точка на карте",
+  status: "people",
+  lat: p.lat,
+  lng: p.lng,
+  address: `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`,
+  details: [],
+  features: [],
+  photos: { outside: p.photos },
+});
 
 const pinIcon = (place: Place) => {
   const color = pinColor(place.status);
@@ -627,10 +651,23 @@ function AddMarkerOnClick({
   enabled: boolean;
   onAdd: (lat: number, lng: number) => void;
 }) {
-  useMapEvents({
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const map = useMapEvents({
     click(e) {
+      clearTimeout(timer.current);
       if (!enabled) return;
-      onAdd(e.latlng.lat, e.latlng.lng);
+      // Ждём: вдруг это двойное нажатие для приближения карты
+      timer.current = setTimeout(() => {
+        onAdd(e.latlng.lat, e.latlng.lng);
+        // Поднимаем точку выше карточки, чтобы её было видно
+        const y = map.latLngToContainerPoint(e.latlng).y;
+        map.panBy([0, y - map.getSize().y * 0.14]);
+      }, 300);
+    },
+    dblclick() {
+      clearTimeout(timer.current);
     },
   });
   return null;
@@ -903,8 +940,33 @@ export default function AccessibilityMapAlmaty() {
       console.error("Не загрузились ответы из отзывов:", e)
     );
 
+  const [points, setPoints] = useState<MapPoint[]>([]);
+  const reloadPoints = () =>
+    fetchPoints().then(setPoints, (e) =>
+      console.error("Не загрузились точки людей:", e)
+    );
+
+  // seq не даёт форме нового отзыва смешаться с предыдущей
+  const [draft, setDraft] = useState({ lat: 0, lng: 0, seq: 0 });
+  const [savedDraftId, setSavedDraftId] = useState<string | null>(null);
+
+  const [showHint, setShowHint] = useState(() => {
+    try {
+      return !localStorage.getItem(STORAGE_KEY_HINT);
+    } catch {
+      return true;
+    }
+  });
+  const hideHint = () => {
+    setShowHint(false);
+    try {
+      localStorage.setItem(STORAGE_KEY_HINT, "1");
+    } catch {}
+  };
+
   useEffect(() => {
     void reloadVotes();
+    void reloadPoints();
   }, []);
 
   const [userLocation, setUserLocation] = useState<LatLngExpression | null>(
@@ -978,7 +1040,8 @@ const [chatOpen, setChatOpen] = useState(false);
   // сброс вкладки при смене места
   // сброс вкладки и формы рейтинга при смене места
   useEffect(() => {
-    setActivePlaceTab("access");
+    const byPeople = selectedId === DRAFT_ID || selectedId?.startsWith("pt_");
+    setActivePlaceTab(byPeople ? "reviews" : "access");
     setShowFullRating(false);
   }, [selectedId]);
 
@@ -1022,10 +1085,17 @@ const [chatOpen, setChatOpen] = useState(false);
   }, [active, selectedFeatures, search]);
 
   // поиск + фильтры статуса + нужные элементы доступности
+  const allPlaces = useMemo(
+    () => [...places, ...points.map(pointToPlace)],
+    [places, points]
+  );
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return places.filter((p) => {
-      if (active !== "all" && p.status !== active) return false;
+    return allPlaces.filter((p) => {
+      // Точки людей видны всегда: их статус ещё никто не проверял
+      if (active !== "all" && p.status !== "people" && p.status !== active)
+        return false;
 
       if (q) {
         const hay = `${p.name} ${p.category} ${p.address}`.toLowerCase();
@@ -1037,7 +1107,7 @@ const [chatOpen, setChatOpen] = useState(false);
         (id) => featureState(hasBaseFeature(p, id), votes[p.id]?.[id]) === "yes"
       );
     });
-  }, [places, active, search, selectedFeatures, votes]);
+  }, [allPlaces, active, search, selectedFeatures, votes]);
 
   // прыжок к первому совпадению
   useEffect(() => {
@@ -1046,13 +1116,26 @@ const [chatOpen, setChatOpen] = useState(false);
     if (hit) setFlyTo([hit.lat, hit.lng]);
   }, [search, visible]);
 
-  const selectedPlace = useMemo(
-    () => places.find((p) => p.id === selectedId) || null,
-    [places, selectedId]
-  );
+  const selectedPlace = useMemo(() => {
+    if (selectedId === DRAFT_ID)
+      return pointToPlace({ ...draft, id: DRAFT_ID, name: "Новая точка", photos: [] });
+    return allPlaces.find((p) => p.id === selectedId) || null;
+  }, [allPlaces, selectedId, draft]);
+
+  const isDraft = selectedId === DRAFT_ID;
+  const isPoint = selectedPlace?.status === "people";
+  // Метки из старого «Режима правки» живут только в этом браузере.
+  // С первым отзывом такая метка становится общей точкой.
+  const isLocalPin = !!selectedPlace?.id.startsWith("new_");
+
+  const nearby = useMemo(() => {
+    if (!isDraft) return null;
+    const here = L.latLng(draft.lat, draft.lng);
+    return allPlaces.find((p) => here.distanceTo([p.lat, p.lng]) <= NEAR_METERS) ?? null;
+  }, [allPlaces, draft, isDraft]);
 
   useEffect(() => {
-    if (!selectedPlace) {
+    if (!selectedPlace || selectedPlace.status === "people") {
       setRatings({});
       return;
     }
@@ -1099,8 +1182,8 @@ const [chatOpen, setChatOpen] = useState(false);
   }, [selectedPlace?.id]);
 
   const routeToPlace = useMemo(
-    () => (routeToId ? places.find((p) => p.id === routeToId) || null : null),
-    [routeToId, places]
+    () => (routeToId ? allPlaces.find((p) => p.id === routeToId) || null : null),
+    [routeToId, allPlaces]
   );
 
   const updatePlace = (id: string, patch: Partial<Place>) =>
@@ -1152,19 +1235,22 @@ const [chatOpen, setChatOpen] = useState(false);
     }
   };
 
-  const addPlaceAt = (lat: number, lng: number) => {
-    const newP: Place = {
-      id: `new_${Date.now()}`,
-      name: "Новое место",
-      category: "Категория",
-      status: "accessible",
-      lat,
-      lng,
-      address: "Добавьте адрес",
-      details: ["Добавьте характеристики"],
-    };
-    setPlaces((prev) => [...prev, newP]);
-    setSelectedId(newP.id);
+  const openDraft = (lat: number, lng: number) => {
+    setDraft((d) => ({ lat, lng, seq: isDraft ? d.seq : d.seq + 1 }));
+    setSelectedId(DRAFT_ID);
+    hideHint();
+  };
+
+  const onReviewSaved = (point: MapPoint | null) => {
+    void reloadVotes();
+    if (point) {
+      setPoints((prev) => [...prev, point]);
+      if (isLocalPin && selectedId) removePlace(selectedId);
+      else setSavedDraftId(point.id);
+      setSelectedId(point.id);
+    } else if (isPoint) {
+      void reloadPoints();
+    }
   };
 
   const rootBg = highContrast ? "bg-black text-white" : "bg-[#f5f6f7]";
@@ -1490,6 +1576,15 @@ const [chatOpen, setChatOpen] = useState(false);
         </div>
       )}
 
+      {showHint && !selectedPlace && visible.length > 0 && (
+        <div className="absolute z-10 left-1/2 -translate-x-1/2 bottom-24 md:bottom-10 w-[90%] max-w-sm flex items-center gap-2 rounded-2xl bg-white text-gray-900 shadow-lg pl-4 pr-2 py-2 text-sm">
+          <p className="flex-1">Нажмите на любую точку карты, чтобы оставить о ней отзыв.</p>
+          <button type="button" aria-label="Скрыть подсказку" onClick={hideHint} className="p-2">
+            <X className="w-4 h-4" aria-hidden />
+          </button>
+        </div>
+      )}
+
       {/* Map */}
       <MapContainer
         center={[43.238949, 76.889709]}
@@ -1518,7 +1613,7 @@ const [chatOpen, setChatOpen] = useState(false);
     key={p.id}
     position={[p.lat, p.lng]}
     icon={isMobile ? mobilePinIcon(p) : pinIcon(p)}
-    draggable={editMode}
+    draggable={editMode && p.status !== "people"}
     eventHandlers={{
       click: () => setSelectedId(p.id),
       dragend: (e) => {
@@ -1531,7 +1626,11 @@ const [chatOpen, setChatOpen] = useState(false);
 ))}
 
 
-        <AddMarkerOnClick enabled={editMode} onAdd={addPlaceAt} />
+        {isDraft && selectedPlace && (
+          <Marker position={[draft.lat, draft.lng]} icon={pinIcon(selectedPlace)} />
+        )}
+
+        <AddMarkerOnClick enabled={!selectedPlace || isDraft} onAdd={openDraft} />
       </MapContainer>
 
       {/* Нижняя строка (десктоп) */}
@@ -1648,7 +1747,10 @@ const [chatOpen, setChatOpen] = useState(false);
                   { id: "info", label: "Об объекте" },
                   { id: "access", label: "Доступность" },
                   { id: "reviews", label: "Отзывы" },
-                ].map((tab) => (
+                ]
+                  .filter((tab) => !(isPoint && tab.id === "info"))
+                  .filter((tab) => !(isDraft && tab.id === "access"))
+                  .map((tab) => (
                   <button
                     key={tab.id}
                     onClick={() => setActivePlaceTab(tab.id as PlaceTab)}
@@ -1661,18 +1763,34 @@ const [chatOpen, setChatOpen] = useState(false);
                     {tab.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  aria-label="Закрыть карточку"
+                  onClick={() => setSelectedId(null)}
+                  className="px-4 text-gray-600 hover:bg-gray-50"
+                >
+                  <X className="w-5 h-5" aria-hidden />
+                </button>
               </div>
 
               {/* Scrollable body */}
               <div className="max-h-[70vh] md:max-h-[65vh] overflow-y-auto">
-                <div className="grid grid-cols-1 md:grid-cols-[240px_1fr]">
+                <div
+                  className={`grid grid-cols-1 ${
+                    isPoint && !selectedPlace.photos?.outside?.length
+                      ? ""
+                      : "md:grid-cols-[240px_1fr]"
+                  }`}
+                >
                   {/* Left: gallery */}
+{!(isPoint && !selectedPlace.photos?.outside?.length) && (
 <div className="bg-gray-100 flex flex-col h-auto min-h-[140px] md:h-full">
                     <PlaceGallery
                       place={selectedPlace}
                       onOpenFullscreen={(src) => setFullscreenPhoto(src)}
                     />
                   </div>
+)}
 
                   {/* Right: content */}
                   <div className="p-3 md:p-4 space-y-3">
@@ -1688,13 +1806,16 @@ const [chatOpen, setChatOpen] = useState(false);
                       </div>
                       <span
                         className={`px-2 md:px-3 py-1 rounded-full text-[10px] md:text-xs font-semibold ${
-                          selectedPlace.status === "accessible"
+                          isPoint
+                            ? "bg-blue-100 text-blue-800"
+                            : selectedPlace.status === "accessible"
                             ? "bg-green-100 text-green-700"
                             : selectedPlace.status === "partial"
                             ? "bg-yellow-100 text-yellow-700"
                             : "bg-red-100 text-red-700"
                         }`}
                       >
+                        {isPoint && "ОТ ЛЮДЕЙ"}
                         {selectedPlace.status === "accessible" && "ДОСТУПНО"}
                         {selectedPlace.status === "partial" && "ЧАСТИЧНО"}
                         {selectedPlace.status === "not" && "НЕДОСТУПНО"}
@@ -1788,18 +1909,46 @@ const [chatOpen, setChatOpen] = useState(false);
 
                     {/* TAB: REVIEWS */}
                     {activePlaceTab === "reviews" && (
+                      <>
+                      {nearby && (
+                        <p className="rounded-xl bg-blue-50 px-3 py-2 text-sm">
+                          Рядом уже есть «{nearby.name}».{" "}
+                          <button
+                            type="button"
+                            className="text-[#0f5fb5] font-semibold underline"
+                            onClick={() => setSelectedId(nearby.id)}
+                          >
+                            Открыть это место
+                          </button>
+                        </p>
+                      )}
                       <PlaceReviews
-                        key={selectedPlace.id}
+                        key={
+                          isDraft || selectedPlace.id === savedDraftId
+                            ? `draft-${draft.seq}`
+                            : selectedPlace.id
+                        }
                         placeId={selectedPlace.id}
+                        newPoint={
+                          isDraft || isLocalPin
+                            ? {
+                                lat: selectedPlace.lat,
+                                lng: selectedPlace.lng,
+                                name: isDraft ? "" : selectedPlace.name,
+                              }
+                            : null
+                        }
                         browserId={browserId}
-                        onSaved={reloadVotes}
+                        onSaved={onReviewSaved}
                         onOpenPhoto={setFullscreenPhoto}
                       />
+                      </>
                     )}
 
                     {/* TAB: ACCESS */}
                     {activePlaceTab === "access" && (
                       <div className="space-y-3 text-xs md:text-sm">
+                        {!isPoint && (
                         <div className="bg-[#fff7f0] border border-[#007BFF] rounded-xl p-3">
                           <h4 className="text-sm font-semibold text-[#007BFF] mb-1">
                             ♿ Условия
@@ -1808,6 +1957,7 @@ const [chatOpen, setChatOpen] = useState(false);
                             {selectedPlace.details.join(", ")}
                           </p>
                         </div>
+                        )}
                         <div className="bg-white border border-gray-200 rounded-xl p-3">
                           <h4 className="text-sm font-semibold mb-2">Что здесь есть</h4>
                           <ul className="space-y-1.5">
@@ -1855,6 +2005,7 @@ const [chatOpen, setChatOpen] = useState(false);
                         </div>
 
                         {/* Средние оценки по категориям */}
+                        {!isPoint && (
                         <div className="bg-white border border-gray-200 rounded-xl p-3">
                           <h4 className="text-sm font-semibold mb-2">
                             Оценка доступности по категориям (1–10)
@@ -1897,6 +2048,8 @@ const [chatOpen, setChatOpen] = useState(false);
                           </div>
                         </div>
 
+                        )}
+
 {(selectedPlace.photos?.accessibility?.length ?? 0) > 0 && (
   <div>
     <h4 className="text-sm font-semibold mb-2">Элементы доступности</h4>
@@ -1920,6 +2073,7 @@ const [chatOpen, setChatOpen] = useState(false);
 
 
                                                {/* Оценка доступности пользователем */}
+                        {!isPoint && (
                         <div className="border rounded-xl p-3 bg-white">
                           <div className="flex items-center justify-between mb-2">
                             <h4 className="text-sm font-semibold">
@@ -2085,12 +2239,13 @@ const [chatOpen, setChatOpen] = useState(false);
                             </>
                           )}
                         </div>
+                        )}
 
                       </div>
                     )}
 
                     {/* ROUTE BUTTONS + Google Maps + Закрыть */}
-                    <div className="pt-3 flex flex-wrap gap-2">
+                    <div className={`pt-3 flex-wrap gap-2 ${isDraft ? "hidden" : "flex"}`}>
 {isMobile && (
     <button
       type="button"
@@ -2189,7 +2344,7 @@ const [chatOpen, setChatOpen] = useState(false);
 
 
 
-                      {editMode ? (
+                      {editMode && !isPoint ? (
                         <>
                           <Button
                             variant="outline"
@@ -2322,6 +2477,7 @@ const [chatOpen, setChatOpen] = useState(false);
                   <li>🟢 <b>Доступно</b> — место в целом удобно для большинства пользователей с инвалидностью.</li>
                   <li>🟡 <b>Частично доступно</b> — есть барьеры (ступеньки, отсутствие лифта и т.п.).</li>
                   <li>🔴 <b>Недоступно</b> — серьёзные препятствия, пользоваться местом сложно или невозможно.</li>
+                  <li>🔵 <b>От людей</b> — точку отметили пользователи, команда её ещё не проверяла.</li>
                 </ul>
               </div>
 
