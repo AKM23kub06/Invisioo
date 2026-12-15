@@ -13,6 +13,11 @@ export const ASPECTS: [Aspect, string][] = [
   ["territory", "Территория"],
 ];
 
+// Объект реестра в карточке места. levels — вход, проходы, зал, туалет, территория:
+// 2 — доступно, 1 — частично, 0 — недоступно. Пустая строка — город ещё не проверял.
+export type RegistryItem = { name: string; address: string; levels: string };
+export const LEVEL_ASPECTS: Aspect[] = ["entrance", "paths", "service", "toilet", "territory"];
+
 // Доступно = 1, частично = 0,5, недоступно = 0. Среднее по городу.
 export const CITY: Record<Aspect, number> = {all: 0.7789, entrance: 0.5051, paths: 0.9533, service: 0.8712, toilet: 0.6518, territory: 0.9132};
 

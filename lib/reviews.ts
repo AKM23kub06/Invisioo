@@ -1,3 +1,4 @@
+import type { RegistryItem } from "@/lib/registry";
 import type { Answers, Detection, VotesByPlace } from "@/lib/features";
 import type { Verified } from "@/lib/placeStatus";
 import type { CheckItem, ReviewStatus } from "@/lib/verify";
@@ -70,12 +71,18 @@ export const fetchPlaceName = (lat: number, lng: number) =>
     `/api/place-name?lat=${lat}&lng=${lng}`
   ).then((d) => d.place);
 
+// Что об этом здании записано в городском реестре
+export const fetchRegistry = (lat: number, lng: number, address: string) =>
+  request<{ items: RegistryItem[] }>(
+    `/api/registry?${new URLSearchParams({ lat: String(lat), lng: String(lng), address })}`
+  ).then((d) => d.items);
+
 export const fetchPoints = () =>
   request<{ points: MapPoint[] }>("/api/points").then((d) => d.points);
 
 export function sendReview(input: {
   placeId: string;
-  newPoint: { lat: number; lng: number } | null;
+  newPoint: { lat: number; lng: number; shop: string } | null; // shop — название из реестра
   browserId: string;
   author: string;
   text: string;
@@ -87,6 +94,7 @@ export function sendReview(input: {
   if (input.newPoint) {
     form.set("lat", String(input.newPoint.lat));
     form.set("lng", String(input.newPoint.lng));
+    form.set("shop", input.newPoint.shop);
   } else {
     form.set("placeId", input.placeId);
   }

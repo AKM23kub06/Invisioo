@@ -11,6 +11,7 @@ import {
   type ReviewRow,
 } from "@/lib/reviewRows";
 import { placeName } from "@/lib/geocode";
+import { registryAt } from "@/lib/registryPlaces";
 import { MAX_PHOTOS, MAX_REVIEW_LENGTH } from "@/lib/reviews";
 
 export const runtime = "nodejs";
@@ -184,6 +185,16 @@ export async function POST(req: NextRequest) {
     if (place) {
       newPoint.name = place.name.slice(0, 100);
       newPoint.address = place.address.slice(0, 200);
+    }
+    // Магазин человек выбрал из списка. Берём его, только если он правда есть в этом здании
+    const shop = str("shop");
+    if (shop) {
+      try {
+        const items = await registryAt(lat, lng, newPoint.address);
+        if (items.some((i) => i.name === shop)) newPoint.name = shop.slice(0, 100);
+      } catch (e) {
+        console.error("Реестр:", e);
+      }
     }
     const { error } = await db.from("map_points").insert(newPoint);
     if (error) {

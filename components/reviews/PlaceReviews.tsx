@@ -31,7 +31,7 @@ export default function PlaceReviews({
   onOpenPhoto,
 }: {
   placeId: string;
-  newPoint: { lat: number; lng: number } | null; // точки ещё нет в базе
+  newPoint: { lat: number; lng: number; shop: string } | null; // точки ещё нет в базе
   browserId: string | null;
   onSaved: (point: MapPoint | null) => void;
   onChecked: () => void; // фото проверены, цвет места мог измениться

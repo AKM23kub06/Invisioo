@@ -41,6 +41,7 @@ import {
 import AreaLayer, { type AreaMode } from "@/components/map/AreaLayer";
 import AreaSwitch from "@/components/map/AreaSwitch";
 import type { Aspect } from "@/lib/registry";
+import RegistryCard from "@/components/map/RegistryCard";
 import StatusFilter, { type StatusChoice } from "@/components/map/StatusFilter";
 
 const DRAFT_ID = "draft"; // точка, на которую нажали, но отзыв ещё не отправили
@@ -956,7 +957,7 @@ export default function AccessibilityMapAlmaty() {
     );
 
   // seq не даёт форме нового отзыва смешаться с предыдущей
-  const [draft, setDraft] = useState({ lat: 0, lng: 0, seq: 0, name: "", address: "" });
+  const [draft, setDraft] = useState({ lat: 0, lng: 0, seq: 0, name: "", address: "", shop: "" });
   const [savedDraftId, setSavedDraftId] = useState<string | null>(null);
 
   const [showHint, setShowHint] = useState(() => {
@@ -1148,7 +1149,7 @@ const [chatOpen, setChatOpen] = useState(false);
       return pointToPlace({
         ...draft,
         id: DRAFT_ID,
-        name: draft.name || "Определяем место…",
+        name: draft.shop || draft.name || "Определяем место…",
         photos: [],
       });
     return allPlaces.find((p) => p.id === selectedId) || null;
@@ -1268,7 +1269,7 @@ const [chatOpen, setChatOpen] = useState(false);
   };
 
   const openDraft = (lat: number, lng: number) => {
-    setDraft((d) => ({ lat, lng, seq: isDraft ? d.seq : d.seq + 1, name: "", address: "" }));
+    setDraft((d) => ({ lat, lng, seq: isDraft ? d.seq : d.seq + 1, name: "", address: "", shop: "" }));
     setSelectedId(DRAFT_ID);
     hideHint();
     const name = (place: { name: string; address: string } | null) =>
@@ -1283,6 +1284,19 @@ const [chatOpen, setChatOpen] = useState(false);
       name(null);
     });
   };
+
+  // Пока адрес черновика не определён, искать в реестре рано
+  const registryCard = selectedPlace && !(isDraft && !draft.name) && (
+    <RegistryCard
+      key={`${selectedPlace.lat},${selectedPlace.lng},${selectedPlace.address}`}
+      lat={selectedPlace.lat}
+      lng={selectedPlace.lng}
+      address={selectedPlace.address ?? ""}
+      status={selectedPlace.status}
+      name={selectedPlace.name}
+      onPick={isDraft ? (shop) => setDraft((d) => ({ ...d, shop })) : undefined}
+    />
+  );
 
   const onReviewSaved = (point: MapPoint | null) => {
     void reloadVotes();
@@ -1915,6 +1929,7 @@ const [chatOpen, setChatOpen] = useState(false);
                           </button>
                         </p>
                       )}
+                      {isPoint && registryCard}
                       <PlaceReviews
                         key={
                           isDraft || selectedPlace.id === savedDraftId
@@ -1927,6 +1942,7 @@ const [chatOpen, setChatOpen] = useState(false);
                             ? {
                                 lat: selectedPlace.lat,
                                 lng: selectedPlace.lng,
+                                shop: isDraft ? draft.shop : "",
                               }
                             : null
                         }
@@ -1941,6 +1957,7 @@ const [chatOpen, setChatOpen] = useState(false);
                     {/* TAB: ACCESS */}
                     {activePlaceTab === "access" && (
                       <div className="space-y-3 text-xs md:text-sm">
+                        {registryCard}
                         {!isPoint && (
                         <div className="bg-[#fff7f0] border border-[#007BFF] rounded-xl p-3">
                           <h4 className="text-sm font-semibold text-[#007BFF] mb-1">
