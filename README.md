@@ -34,3 +34,29 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Отзывы с фото
+
+Отзывы и фото хранятся в Supabase. Подключение (один раз):
+
+1. Supabase → SQL Editor → вставить `supabase/reviews.sql` → Run.
+2. Supabase → Settings → API Keys → скопировать секретный ключ (`service_role` или `sb_secret_…`).
+3. Vercel → Settings → Environment Variables → добавить `SUPABASE_SERVICE_ROLE_KEY` → сделать Redeploy.
+
+Секретный ключ нельзя класть в GitHub и называть с `NEXT_PUBLIC_`.
+Скрыть плохой отзыв: таблица `place_reviews`, поле `hidden` = `true`.
+
+## YOLO-модель
+
+Пока файла модели нет, отзывы с фото работают без подсказок ИИ. Когда модель обучена:
+
+```bash
+yolo export model=best.pt format=onnx imgsz=640
+```
+
+Переименовать `best.onnx` в `invisioo-yolo.onnx` и положить в `public/models/`.
+Порядок классов в `data.yaml` должен совпадать с `YOLO_CLASSES` в `lib/features.ts`:
+
+```
+accessible_toilet, call_button, curb_cut, disabled_parking, elevator, ramp, stairs, tactile_paving
+```

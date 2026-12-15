@@ -20,6 +20,16 @@ import { usePathname } from "next/navigation";
 import Image from "next/image";
 import ChatWidget from "@/components/chat/ChatWidget";
 import PlaceGallery from "@/components/ui/PlaceGallery";
+import FeatureIcon from "@/components/ui/FeatureIcon";
+import PlaceReviews from "@/components/reviews/PlaceReviews";
+import {
+  FEATURES,
+  featureState,
+  isFeatureId,
+  type FeatureId,
+  type VotesByPlace,
+} from "@/lib/features";
+import { fetchVotes } from "@/lib/reviews";
 import { signIn, signOut, useSession } from "next-auth/react";
 
 // ----- Persistent storage (localStorage) -----
@@ -52,7 +62,7 @@ type PlaceStatusFilter = PlaceStatus | "all";
 
 type UiStatePersist = {
   active: PlaceStatusFilter;
-  selectedCats: AccessCategoryId[];
+  selectedFeatures?: FeatureId[];
   search: string;
 };
 
@@ -68,14 +78,6 @@ function saveUiToStorage(state: UiStatePersist) {
 
 /* ---------- Types ---------- */
 
-interface PlaceReview {
-  id: string;
-  author: string;
-  rating: number; // 1–5
-  text: string;
-  createdAt: string;
-}
-
 interface PlacePhotos {
   outside?: string[]; // фото здания снаружи
   accessibility?: string[]; // фото доступных элементов
@@ -90,9 +92,9 @@ interface Place {
   lng: number;
   address: string;
   details: string[];
+  features?: FeatureId[]; // что есть на месте по данным команды
   supports?: AccessCategoryId[];
   photos?: PlacePhotos;
-  reviews?: PlaceReview[];
 
   // ✅ Оценка доступности по категориям от 1 до 10
   scores?: Partial<Record<AccessCategoryId, number>>;
@@ -172,6 +174,7 @@ const INITIAL_PLACES: Place[] = [
       "Доступные туалеты",
       "Дорожка для слабовидящих",
     ],
+    features: ["ramp", "tactile_paving", "accessible_toilet"],
     supports: ["wheelchair", "motor", "vision", "hearing"],
     scores: {
       wheelchair: 9,
@@ -201,6 +204,7 @@ const INITIAL_PLACES: Place[] = [
     lng: 76.9575,
     address: "проспект Достык 52",
     details: ["Пандусы", "Широкие входы", "Доступные туалеты"],
+    features: ["ramp", "accessible_toilet"],
     supports: ["wheelchair", "motor", "vision", "hearing"],
     scores: {
       wheelchair: 7,
@@ -238,6 +242,7 @@ const INITIAL_PLACES: Place[] = [
       "Доступные туалеты",
       "Дорожка для слабовидящих",
     ],
+    features: ["ramp", "tactile_paving", "accessible_toilet"],
     supports: ["wheelchair", "motor", "vision", "hearing"],
     scores: {
       wheelchair: 9,
@@ -270,6 +275,7 @@ const INITIAL_PLACES: Place[] = [
     lng: 76.904718,
     address: "ул. Тимирязева 42 строение 10",
     details: ["Пандус у входа", "Лифт", "Широкие проходы", "Доступные номера"],
+    features: ["ramp", "elevator"],
     supports: ["wheelchair", "motor"],
     scores: {
       wheelchair: 9,
@@ -301,6 +307,7 @@ const INITIAL_PLACES: Place[] = [
     lng: 76.908619,
     address: "ул. Тимирязева 42 к3",
     details: ["Пандусы", "Лифты", "Навигация", "Доступный санузел"],
+    features: ["ramp", "elevator", "accessible_toilet"],
     supports: ["wheelchair", "motor", "vision"],
     scores: {
       wheelchair: 9,
@@ -333,6 +340,7 @@ const INITIAL_PLACES: Place[] = [
     lng: 76.90416,
     address: "ул. Тимирязева 42",
     details: ["Частично доступный вход", "Небольшой пандус", "Просторный холл"],
+    features: ["ramp"],
     supports: ["motor", "temporary"],
     scores: {
       wheelchair: 9,
@@ -365,6 +373,7 @@ const INITIAL_PLACES: Place[] = [
     lng: 76.904924,
     address: "ул. Тимирязева 42",
     details: ["Пандус", "Ровный вход", "Навигация внутри отделения"],
+    features: ["ramp", "step_free"],
     supports: ["wheelchair", "motor", "vision"],
     scores: {
       wheelchair: 9,
@@ -398,6 +407,7 @@ const INITIAL_PLACES: Place[] = [
     lng: 76.929122,
     address: "проспект Жибек Жолы 135",
     details: ["Небольшой пандус", "Широкий вход"],
+    features: ["ramp"],
 
     supports: ["motor", "temporary"],
     scores: {
@@ -431,6 +441,7 @@ const INITIAL_PLACES: Place[] = [
     lng: 76.86514,
     address: "Аксай 2 микрорайон, 69а",
     details: ["Лифт", "Пандус", "Удобные коридоры"],
+    features: ["ramp", "elevator"],
     supports: ["wheelchair", "motor"],
     scores: {
       wheelchair: 9,
@@ -463,6 +474,7 @@ const INITIAL_PLACES: Place[] = [
     lng: 76.957123,
     address: "ул. Самал-2, 111",
     details: ["Лифт", "Пандус", "Удобные коридоры"],
+    features: ["ramp", "elevator"],
     supports: ["wheelchair", "motor"],
     scores: {
       wheelchair: 9,
@@ -495,6 +507,7 @@ const INITIAL_PLACES: Place[] = [
     lng: 76.864544,
     address: "8-й микрорайон, 37/1",
     details: ["Лифт", "Пандус", "Удобные коридоры"],
+    features: ["ramp", "elevator"],
     supports: ["wheelchair", "motor"],
     photos: {
       outside: [
@@ -534,6 +547,12 @@ const INITIAL_PLACES: Place[] = [
 ];
 
 /* ---------- Helpers ---------- */
+const INITIAL_FEATURES = new Map(INITIAL_PLACES.map((p) => [p.id, p.features ?? []]));
+
+// В браузере могла сохраниться старая копия места без features — тогда берём из списка выше.
+const hasBaseFeature = (p: Place, id: FeatureId) =>
+  (p.features ?? INITIAL_FEATURES.get(p.id) ?? []).includes(id);
+
 const pinColor = (s: PlaceStatus) =>
   s === "accessible" ? "#16a34a" : s === "partial" ? "#f59e0b" : "#ef4444";
 
@@ -871,7 +890,22 @@ export default function AccessibilityMapAlmaty() {
   const [flyTo, setFlyTo] = useState<LatLngExpression | null>(null);
 
   const [categoryOpen, setCategoryOpen] = useState(false);
-  const [selectedCats, setSelectedCats] = useState<AccessCategoryId[]>([]);
+  const [selectedFeatures, setSelectedFeatures] = useState<FeatureId[]>([]);
+  const [votes, setVotes] = useState<VotesByPlace>({});
+
+  const toggleFeature = (id: FeatureId) =>
+    setSelectedFeatures((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+
+  const reloadVotes = () =>
+    fetchVotes().then(setVotes, (e) =>
+      console.error("Не загрузились ответы из отзывов:", e)
+    );
+
+  useEffect(() => {
+    void reloadVotes();
+  }, []);
 
   const [userLocation, setUserLocation] = useState<LatLngExpression | null>(
     null
@@ -884,9 +918,6 @@ export default function AccessibilityMapAlmaty() {
   const [routeProfile, setRouteProfile] = useState<RouteProfile>(null);
 
   const [activePlaceTab, setActivePlaceTab] = useState<PlaceTab>("access");
-
-  const [newReviewText, setNewReviewText] = useState("");
-  const [newReviewRating, setNewReviewRating] = useState(5);
 
   const [fullscreenPhoto, setFullscreenPhoto] = useState<string | null>(null);
 
@@ -939,7 +970,7 @@ const [chatOpen, setChatOpen] = useState(false);
     const savedUi = loadUiFromStorage();
     if (savedUi) {
       setActive(savedUi.active as PlaceStatusFilter);
-      setSelectedCats(savedUi.selectedCats || []);
+      setSelectedFeatures((savedUi.selectedFeatures ?? []).filter(isFeatureId));
       setSearch(savedUi.search || "");
     }
   }, []);
@@ -948,8 +979,6 @@ const [chatOpen, setChatOpen] = useState(false);
   // сброс вкладки и формы рейтинга при смене места
   useEffect(() => {
     setActivePlaceTab("access");
-    setNewReviewText("");
-    setNewReviewRating(5);
     setShowFullRating(false);
   }, [selectedId]);
 
@@ -986,13 +1015,13 @@ const [chatOpen, setChatOpen] = useState(false);
   // автосохранение UI-фильтров
   useEffect(() => {
     const t = setTimeout(
-      () => saveUiToStorage({ active, selectedCats, search }),
+      () => saveUiToStorage({ active, selectedFeatures, search }),
       300
     );
     return () => clearTimeout(t);
-  }, [active, selectedCats, search]);
+  }, [active, selectedFeatures, search]);
 
-  // поиск + фильтры статуса + категории пользователей
+  // поиск + фильтры статуса + нужные элементы доступности
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return places.filter((p) => {
@@ -1003,12 +1032,12 @@ const [chatOpen, setChatOpen] = useState(false);
         if (!hay.includes(q)) return false;
       }
 
-      if (selectedCats.length === 0) return true;
-      if (!p.supports || p.supports.length === 0) return true;
-
-      return selectedCats.every((c) => p.supports!.includes(c));
+      // Показываем место, только если про каждый нужный элемент известно, что он есть
+      return selectedFeatures.every(
+        (id) => featureState(hasBaseFeature(p, id), votes[p.id]?.[id]) === "yes"
+      );
     });
-  }, [places, active, search, selectedCats]);
+  }, [places, active, search, selectedFeatures, votes]);
 
   // прыжок к первому совпадению
   useEffect(() => {
@@ -1136,28 +1165,6 @@ const [chatOpen, setChatOpen] = useState(false);
     };
     setPlaces((prev) => [...prev, newP]);
     setSelectedId(newP.id);
-  };
-
-  const addReview = (placeId: string) => {
-    const text = newReviewText.trim();
-    if (!text) {
-      alert("Напишите, пожалуйста, отзыв");
-      return;
-    }
-    const review: PlaceReview = {
-      id: `rev_${Date.now()}`,
-      author: "Анонимно",
-      rating: newReviewRating,
-      text,
-      createdAt: new Date().toISOString(),
-    };
-    setPlaces((prev) =>
-      prev.map((p) =>
-        p.id === placeId ? { ...p, reviews: [...(p.reviews ?? []), review] } : p
-      )
-    );
-    setNewReviewText("");
-    setNewReviewRating(5);
   };
 
   const rootBg = highContrast ? "bg-black text-white" : "bg-[#f5f6f7]";
@@ -1356,7 +1363,7 @@ const [chatOpen, setChatOpen] = useState(false);
             onClick={() => setCategoryOpen(true)}
             className="flex-1 px-2 py-1 rounded-xl text-[11px] font-semibold bg-white text-gray-800 border hover:bg-gray-50"
           >
-            Категория
+            Категории доступности
           </Button>
         </div>
 
@@ -1426,6 +1433,62 @@ const [chatOpen, setChatOpen] = useState(false);
     </div>
   </div>
 )}
+
+      {/* Что нужно человеку: кнопки прямо на карте */}
+      {!(isMobile && (selectedPlace || mobileSearchOpen)) && (
+        <div
+          role="group"
+          aria-label="Что вам нужно"
+          className="
+            absolute z-10
+            top-14 left-14 right-0 pr-3 flex gap-2 overflow-x-auto pb-2
+            md:top-3 md:right-[290px] md:pr-0 md:flex-wrap md:overflow-visible
+          "
+        >
+          {FEATURES.map((f) => {
+            const on = selectedFeatures.includes(f.id);
+            return (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggleFeature(f.id)}
+                className={`flex items-center gap-1.5 shrink-0 whitespace-nowrap rounded-full border px-3 py-2 text-xs font-medium shadow-md transition ${
+                  on
+                    ? "bg-[#0f5fb5] border-[#0f5fb5] text-white"
+                    : "bg-white border-gray-200 text-gray-800 hover:bg-gray-50"
+                }`}
+              >
+                <FeatureIcon id={f.id} />
+                {f.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {visible.length === 0 && !selectedPlace && (
+        <div
+          role="status"
+          className="absolute z-10 left-1/2 -translate-x-1/2 bottom-24 w-[90%] max-w-sm rounded-2xl bg-white text-gray-900 shadow-lg px-4 py-3 text-sm text-center"
+        >
+          <p>
+            Подходящих мест пока нет в базе. Если знаете такое место, отметьте
+            это в отзыве.
+          </p>
+          <button
+            type="button"
+            className="mt-2 text-[#0f5fb5] font-semibold underline"
+            onClick={() => {
+              setSelectedFeatures([]);
+              setActive("all");
+              setSearch("");
+            }}
+          >
+            Показать все места
+          </button>
+        </div>
+      )}
 
       {/* Map */}
       <MapContainer
@@ -1725,69 +1788,13 @@ const [chatOpen, setChatOpen] = useState(false);
 
                     {/* TAB: REVIEWS */}
                     {activePlaceTab === "reviews" && (
-                      <div className="space-y-3 text-xs">
-                        <h4 className="text-sm font-semibold">Отзывы</h4>
-
-                        <div className="max-h-40 overflow-y-auto space-y-2 pr-1">
-                          {(selectedPlace.reviews ?? []).map((rev) => (
-                            <div
-                              key={rev.id}
-                              className="border border-gray-200 rounded-lg px-3 py-2 text-xs bg-gray-50"
-                            >
-                              <div className="flex justify-between mb-1">
-                                <span className="font-semibold">
-                                  {rev.author}
-                                </span>
-                                <span className="text-yellow-500">
-                                  {"★".repeat(rev.rating)}
-                                </span>
-                              </div>
-                              <p>{rev.text}</p>
-                            </div>
-                          ))}
-
-                          {(selectedPlace.reviews ?? []).length === 0 && (
-                            <p className="text-xs text-gray-500">
-                              Пока нет отзывов. Будьте первым.
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="border rounded-xl p-3 bg-white">
-                          <div className="flex items-center gap-2 mb-2">
-                            <span className="text-xs text-gray-600">
-                              Ваша оценка:
-                            </span>
-                            <select
-                              className="border rounded-lg px-2 py-1 text-xs"
-                              value={newReviewRating}
-                              onChange={(e) =>
-                                setNewReviewRating(Number(e.target.value))
-                              }
-                            >
-                              {[5, 4, 3, 2, 1].map((r) => (
-                                <option key={r} value={r}>
-                                  {r}★
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <textarea
-                            className="w-full border rounded-lg px-3 py-2 text-xs resize-none h-20"
-                            placeholder="Ваш отзыв…"
-                            value={newReviewText}
-                            onChange={(e) => setNewReviewText(e.target.value)}
-                          />
-
-                          <Button
-                            className="mt-2 w-full bg-[#e53935] text-white rounded-xl text-xs"
-                            onClick={() => addReview(selectedPlace.id)}
-                          >
-                            Отправить
-                          </Button>
-                        </div>
-                      </div>
+                      <PlaceReviews
+                        key={selectedPlace.id}
+                        placeId={selectedPlace.id}
+                        browserId={browserId}
+                        onSaved={reloadVotes}
+                        onOpenPhoto={setFullscreenPhoto}
+                      />
                     )}
 
                     {/* TAB: ACCESS */}
@@ -1801,6 +1808,52 @@ const [chatOpen, setChatOpen] = useState(false);
                             {selectedPlace.details.join(", ")}
                           </p>
                         </div>
+                        <div className="bg-white border border-gray-200 rounded-xl p-3">
+                          <h4 className="text-sm font-semibold mb-2">Что здесь есть</h4>
+                          <ul className="space-y-1.5">
+                            {FEATURES.map((f) => {
+                              const v = votes[selectedPlace.id]?.[f.id];
+                              const state = featureState(
+                                hasBaseFeature(selectedPlace, f.id),
+                                v
+                              );
+                              return (
+                                <li key={f.id} className="flex items-center gap-2 text-xs">
+                                  <FeatureIcon id={f.id} />
+                                  <span className="flex-1">{f.label}</span>
+                                  {v && (
+                                    <span className="text-gray-600">
+                                      есть: {v.yes}, нет: {v.no}
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 font-semibold ${
+                                      state === "yes"
+                                        ? "bg-green-100 text-green-800"
+                                        : state === "no"
+                                        ? "bg-red-100 text-red-800"
+                                        : "bg-gray-100 text-gray-700"
+                                    }`}
+                                  >
+                                    {state === "yes"
+                                      ? "Есть"
+                                      : state === "no"
+                                      ? "Нет"
+                                      : "Нет данных"}
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                          <button
+                            type="button"
+                            onClick={() => setActivePlaceTab("reviews")}
+                            className="mt-2 text-xs text-[#0f5fb5] underline"
+                          >
+                            Дополнить в отзыве
+                          </button>
+                        </div>
+
                         {/* Средние оценки по категориям */}
                         <div className="bg-white border border-gray-200 rounded-xl p-3">
                           <h4 className="text-sm font-semibold mb-2">
@@ -2051,12 +2104,7 @@ const [chatOpen, setChatOpen] = useState(false);
         flex items-center justify-center gap-2
       "
     >
-      <img
-        src="/icons/categories/wheelchair.svg"
-        className="w-4 h-4"
-        alt=""
-      />
-      Выбрать мою категорию доступности
+      Выбрать, что мне нужно
     </button>
   )}
 
@@ -2197,12 +2245,12 @@ const [chatOpen, setChatOpen] = useState(false);
         </div>
       )}
 
-      {/* Модалка выбора категорий пользователей */}
+      {/* Модалка: что нужно человеку */}
       {categoryOpen && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/40">
           <div className="w-[92%] max-w-3xl bg-white rounded-2xl shadow-2xl p-6">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-lg font-semibold">Сменить категорию</h3>
+              <h3 className="text-lg font-semibold">Что вам нужно?</h3>
               <button
                 onClick={() => setCategoryOpen(false)}
                 className="text-gray-500 hover:text-black text-sm"
@@ -2212,28 +2260,24 @@ const [chatOpen, setChatOpen] = useState(false);
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {ACCESS_CATEGORIES.map((c) => {
-                const act = selectedCats.includes(c.id);
+              {FEATURES.map((f) => {
+                const act = selectedFeatures.includes(f.id);
                 return (
                   <button
-                    key={c.id}
-                    onClick={() =>
-                      setSelectedCats((prev) =>
-                        act
-                          ? prev.filter((x) => x !== c.id)
-                          : [...prev, c.id]
-                      )
-                    }
-                    className={`flex items-center gap-3 p-3 rounded-xl border text-left transition ${
+                    key={f.id}
+                    type="button"
+                    aria-pressed={act}
+                    onClick={() => toggleFeature(f.id)}
+                    className={`flex items-center gap-3 p-2 sm:p-3 rounded-xl border text-left transition ${
                       act
-                        ? "border-[#177ee1] bg-[#fff4f2]"
+                        ? "border-[#177ee1] bg-[#e8f1fb]"
                         : "border-gray-200 hover:bg-gray-50"
                     }`}
                   >
-                    <div className="w-9 h-9 rounded-lg bg-[#e8f1fb] flex items-center justify-center">
-                      <img src={c.icon} alt="" className="w-5 h-5" />
+                    <div className="w-9 h-9 rounded-lg bg-[#e8f1fb] text-[#0f5fb5] flex items-center justify-center">
+                      <FeatureIcon id={f.id} className="w-5 h-5" />
                     </div>
-                    <span className="font-medium">{c.label}</span>
+                    <span className="font-medium">{f.label}</span>
                   </button>
                 );
               })}
@@ -2241,7 +2285,7 @@ const [chatOpen, setChatOpen] = useState(false);
 
             <div className="mt-4 flex items-center justify-between">
               <button
-                onClick={() => setSelectedCats([])}
+                onClick={() => setSelectedFeatures([])}
                 className="text-sm text-gray-600 hover:text-black"
               >
                 Сбросить выбор
@@ -2282,14 +2326,13 @@ const [chatOpen, setChatOpen] = useState(false);
               </div>
 
               <div>
-                <h4 className="font-semibold mb-1">Категории пользователей</h4>
+                <h4 className="font-semibold mb-1">Что можно выбрать на карте</h4>
                 <ul className="space-y-1">
-                  <li>♿ Коляска — пользователи на инвалидной коляске.</li>
-                  <li>🚶 ОДА — нарушения опорно-двигательного аппарата (но без коляски).</li>
-                  <li>⏱ Временная травма — переломы, растяжения и т.п.</li>
-                  <li>👁 Нарушение зрения — слабовидящие и незрячие.</li>
-                  <li>👂 Нарушение слуха — слабослышащие и глухие.</li>
-                  <li>🧠 Интеллектуальная инвалидность.</li>
+                  {FEATURES.map((f) => (
+                    <li key={f.id} className="flex items-center gap-2">
+                      <FeatureIcon id={f.id} /> {f.label}
+                    </li>
+                  ))}
                 </ul>
               </div>
 
