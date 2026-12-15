@@ -1,5 +1,6 @@
 import { Layers } from "lucide-react";
-import type { AreaMode } from "@/components/map/AreaLayer";
+import { COMPARED, type AreaMode } from "@/components/map/AreaLayer";
+import { ASPECTS, CITY, type Aspect } from "@/lib/registry";
 
 const MODES: [AreaMode, string][] = [
   ["off", "Выключить"],
@@ -8,9 +9,9 @@ const MODES: [AreaMode, string][] = [
 ];
 
 const MEANING: Record<AreaMode, string> = {
-  off: "Покажет, где в городе больше доступных мест.",
+  off: "Покажет, как с доступностью в разных частях города.",
   districts:
-    "Чем зеленее район, тем больше в нём доступных мест. Серый — проверено меньше трёх мест.",
+    "По реестру Smart Almaty: 14 273 проверенных объекта, оценки для людей с нарушением опорно-двигательного аппарата. Район сравниваем со средним по городу.",
   zones:
     "Нейросеть PINN считает доступность вокруг проверенных мест. Без цвета — там ещё нет данных.",
 };
@@ -18,9 +19,13 @@ const MEANING: Record<AreaMode, string> = {
 export default function AreaSwitch({
   mode,
   onChange,
+  aspect,
+  onAspect,
 }: {
   mode: AreaMode;
   onChange: (m: AreaMode) => void;
+  aspect: Aspect;
+  onAspect: (a: Aspect) => void;
 }) {
   return (
     <div>
@@ -45,7 +50,41 @@ export default function AreaSwitch({
         ))}
       </div>
       <p className="mt-1.5 text-[11px] leading-snug text-gray-700">{MEANING[mode]}</p>
-      {mode !== "off" && (
+      {mode === "districts" && (
+        <>
+          <div role="group" aria-label="Что сравнивать" className="mt-1.5 flex flex-wrap gap-1">
+            {ASPECTS.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={aspect === id}
+                onClick={() => onAspect(id)}
+                className={`rounded-full border px-2 py-1 text-[11px] ${
+                  aspect === id
+                    ? "border-gray-900 bg-gray-900 text-white"
+                    : "border-gray-300 bg-white text-gray-800 hover:bg-gray-100"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 flex flex-wrap gap-x-3 text-[11px] text-gray-700">
+            {([1, 0, -1] as const).map((c) => (
+              <span key={c} className="inline-flex items-center gap-1">
+                <span
+                  aria-hidden
+                  className="h-2 w-2 rounded-full"
+                  style={{ background: COMPARED[c].color }}
+                />
+                {COMPARED[c].label}
+              </span>
+            ))}
+            <span>По городу: {Math.round(CITY[aspect] * 100)}%</span>
+          </p>
+        </>
+      )}
+      {mode === "zones" && (
         <div className="mt-1 flex items-center gap-2 text-[10px] text-gray-700">
           недоступно
           <span

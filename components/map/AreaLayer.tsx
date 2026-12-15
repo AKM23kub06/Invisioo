@@ -3,20 +3,38 @@
 import { useMemo } from "react";
 import { ImageOverlay, Polygon, Tooltip } from "react-leaflet";
 import { DISTRICTS, inDistrict } from "@/lib/districts";
-import { drawField, scoreColor, type FieldPoint } from "@/lib/pinnField";
+import { drawField, type FieldPoint } from "@/lib/pinnField";
+import { REGISTRY, type Aspect, type Compared } from "@/lib/registry";
 
 export type AreaMode = "off" | "districts" | "zones";
 
 const MIN_PLACES = 3; // по одной-двум точкам о районе судить нельзя
 const GRAY = "#6b7280";
+export const COMPARED: Record<Compared, { color: string; label: string }> = {
+  1: { color: "#16a34a", label: "лучше среднего" },
+  0: { color: "#f59e0b", label: "как в среднем" },
+  [-1]: { color: "#dc2626", label: "хуже среднего" },
+};
 
-export default function AreaLayer({ mode, points }: { mode: AreaMode; points: FieldPoint[] }) {
-  const districts = useMemo(
+const percent = (x: number) => `${Math.round(x * 100)}%`;
+
+// Цвет района — по городскому реестру (сотни объектов), отзывы людей показываем рядом.
+export default function AreaLayer({
+  mode,
+  aspect,
+  points,
+}: {
+  mode: AreaMode;
+  aspect: Aspect;
+  points: FieldPoint[];
+}) {
+  const reviews = useMemo(
     () =>
       DISTRICTS.map((d) => {
         const inside = points.filter((p) => inDistrict(d, p.lat, p.lng));
-        const score = inside.reduce((s, p) => s + p.value, 0) / (inside.length || 1);
-        return { ...d, count: inside.length, score, known: inside.length >= MIN_PLACES };
+        if (inside.length < MIN_PLACES) return null;
+        const mean = inside.reduce((s, p) => s + p.value, 0) / inside.length;
+        return `отзывы: ${percent(mean)} (${inside.length})`;
       }),
     [points]
   );
@@ -25,27 +43,34 @@ export default function AreaLayer({ mode, points }: { mode: AreaMode; points: Fi
   if (mode === "off") return null;
   return (
     <>
-      {districts.map((d) => {
-        const color = d.known ? `rgb(${scoreColor(d.score).join(",")})` : GRAY;
+      {DISTRICTS.map((d, i) => {
         const filled = mode === "districts";
+        const [score, compared] = REGISTRY[d.name].score[aspect];
+        const { color, label } = COMPARED[compared];
         return (
           <Polygon
             // Leaflet не обновляет подпись сам, поэтому пересоздаём район при смене данных
-            key={`${d.name}-${mode}-${d.count}-${d.score}`}
+            key={`${d.name}-${mode}-${aspect}-${reviews[i]}`}
             positions={d.ring}
             interactive={false}
             pathOptions={{
               color: filled ? color : GRAY,
               weight: 2,
               fillColor: color,
-              fillOpacity: filled ? (d.known ? 0.3 : 0.12) : 0,
+              fillOpacity: filled ? 0.28 : 0,
             }}
           >
             {filled && (
               <Tooltip permanent direction="center" className="district-label">
                 <b>{d.name}</b>
                 <br />
-                {d.known ? `${Math.round(d.score * 100)}% · мест: ${d.count}` : `мало данных · мест: ${d.count}`}
+                {percent(score)} · {label}
+                {reviews[i] && (
+                  <>
+                    <br />
+                    {reviews[i]}
+                  </>
+                )}
               </Tooltip>
             )}
           </Polygon>

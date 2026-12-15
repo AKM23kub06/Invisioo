@@ -40,6 +40,7 @@ import {
 } from "@/lib/placeStatus";
 import AreaLayer, { type AreaMode } from "@/components/map/AreaLayer";
 import AreaSwitch from "@/components/map/AreaSwitch";
+import type { Aspect } from "@/lib/registry";
 import StatusFilter, { type StatusChoice } from "@/components/map/StatusFilter";
 
 const DRAFT_ID = "draft"; // точка, на которую нажали, но отзыв ещё не отправили
@@ -932,6 +933,7 @@ export default function AccessibilityMapAlmaty() {
   const [votes, setVotes] = useState<VotesByPlace>({});
   const [verified, setVerified] = useState<Record<string, Verified>>({});
   const [areaMode, setAreaMode] = useState<AreaMode>("off");
+  const [aspect, setAspect] = useState<Aspect>("all");
 
   const toggleFeature = (id: FeatureId) =>
     setSelectedFeatures((prev) =>
@@ -1417,7 +1419,7 @@ const [chatOpen, setChatOpen] = useState(false);
 
         <span className="text-[12px] text-gray-700">Показать места:</span>
         <StatusFilter active={active} counts={counts} onChange={setActive} />
-        <AreaSwitch mode={areaMode} onChange={setAreaMode} />
+        <AreaSwitch mode={areaMode} onChange={setAreaMode} aspect={aspect} onAspect={setAspect} />
 
         {/* Режим правки — только десктоп */}
         <div className="hidden md:flex flex-wrap gap-2 mt-1">
@@ -1591,11 +1593,11 @@ const [chatOpen, setChatOpen] = useState(false);
         }`}
       >
         <TileLayer
-          attribution="&copy; 2GIS | названия и границы районов &copy; OpenStreetMap"
+          attribution="&copy; 2GIS | названия и границы районов &copy; OpenStreetMap | районы: реестр Smart Almaty"
           url="https://tile2.maps.2gis.com/tiles?x={x}&y={y}&z={z}&v=1"
         />
 
-        <AreaLayer mode={areaMode} points={areaPoints} />
+        <AreaLayer mode={areaMode} aspect={aspect} points={areaPoints} />
 
         <FlyTo center={flyTo} />
 
@@ -2407,7 +2409,7 @@ const [chatOpen, setChatOpen] = useState(false);
 
             <div className="space-y-3 mb-4">
               <StatusFilter active={active} counts={counts} onChange={setActive} />
-              <AreaSwitch mode={areaMode} onChange={setAreaMode} />
+              <AreaSwitch mode={areaMode} onChange={setAreaMode} aspect={aspect} onAspect={setAspect} />
             </div>
 
             <h4 className="font-semibold mb-2">Что вам нужно?</h4>
