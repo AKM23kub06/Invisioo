@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# исходники графа дорог: их качает routing/download_*.py
+/routing/osm.json
+/routing/elevation.npz

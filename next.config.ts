@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Модели и движок читаются с диска, поэтому их надо явно положить рядом с функциями
   outputFileTracingIncludes: {
+    "/api/route": ["./data/graph.json"],
     "/api/registry": ["./data/registry.json"],
     "/api/reviews": [
       "./data/registry.json",

@@ -1,15 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-.leaflet-routing-container { display: none; }
 @custom-variant dark (&:is(.dark *));
-
-.leaflet-routing-container {
-  display: none;
-}
-.route-dot {
-  background: transparent !important;
-  border: none !important;
-}
 
 @theme inline {
   --color-background: var(--background);

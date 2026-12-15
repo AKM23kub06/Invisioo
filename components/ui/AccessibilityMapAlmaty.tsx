@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, useRef } from "react";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Search, Pencil, Save, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Footprints, Search, Pencil, Save, SlidersHorizontal, Trash2, X } from "lucide-react";
 import {
   MapContainer,
   TileLayer,
@@ -42,6 +42,9 @@ import AreaLayer, { type AreaMode } from "@/components/map/AreaLayer";
 import AreaSwitch from "@/components/map/AreaSwitch";
 import type { Aspect } from "@/lib/registry";
 import RegistryCard from "@/components/map/RegistryCard";
+import RouteLayer from "@/components/map/RouteLayer";
+import RoutePanel from "@/components/map/RoutePanel";
+import type { RoutePlan } from "@/lib/routeTypes";
 import StatusFilter, { type StatusChoice } from "@/components/map/StatusFilter";
 
 const DRAFT_ID = "draft"; // точка, на которую нажали, но отзыв ещё не отправили
@@ -676,171 +679,6 @@ function AddMarkerOnClick({
   return null;
 }
 
-type RouteProfile = "wheelchair" | "vision" | "hearing" | null;
-
-function Routing({
-  from,
-  to,
-  profile,
-}: {
-  from: LatLngExpression | null;
-  to: LatLngExpression | null;
-  profile: RouteProfile;
-}) {
-  const map = useMap();
-
-  const controlRef = useRef<any | null>(null);
-  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    let cancelled = false;
-
-    async function init() {
-      await import("leaflet-routing-machine");
-      if (cancelled) return;
-
-      const LRouting = (L as any).Routing;
-
-      // безопасный патч _clearLines
-      if (
-        LRouting?.Line?.prototype &&
-        !(LRouting.Line.prototype as any)._safePatched
-      ) {
-        const originalClear = LRouting.Line.prototype._clearLines;
-
-        LRouting.Line.prototype._clearLines = function (...args: any[]) {
-          if (!this._map) return;
-          try {
-            return originalClear.apply(this, args);
-          } catch (e) {
-            console.warn("Safe _clearLines error:", e);
-          }
-        };
-
-        (LRouting.Line.prototype as any)._safePatched = true;
-      }
-
-      const control = LRouting.control({
-        waypoints: [],
-        lineOptions: {
-          styles: [{ color: "#177ee1", weight: 5 }],
-        },
-        addWaypoints: false,
-        draggableWaypoints: false,
-        routeWhileDragging: false,
-        show: false,
-        createMarker: function (_i: number, wp: any) {
-          return L.marker(wp.latLng, {
-            icon: L.divIcon({
-              className: "route-dot",
-              html: `
-                <div style="
-                  width: 14px;
-                  height: 14px;
-                  background: #1976ff;
-                  border-radius: 50%;
-                  border: 2px solid white;
-                  box-shadow: 0 0 0 2px rgba(25,118,255,0.4);
-                "></div>
-              `,
-              iconSize: [16, 16],
-              iconAnchor: [8, 8],
-            }),
-          });
-        },
-      }).addTo(map);
-
-      controlRef.current = control;
-
-      control.on("routesfound", (e: any) => {
-        const route = e.routes?.[0];
-        if (!route) return;
-
-        const color =
-          profile === "wheelchair"
-            ? "#22c55e"
-            : profile === "vision"
-            ? "#3b82f6"
-            : profile === "hearing"
-            ? "#a855f7"
-            : "#e53935";
-
-        const line = (control as any)._line;
-        if (line && line.setStyle) {
-          line.setStyle({ color, weight: 5 });
-        }
-
-        if (profile === "vision" && "speechSynthesis" in window) {
-          let text = "Маршрут построен. Следуйте по выделенному пути.";
-
-          const instructions: string[] =
-            route.instructions?.map((ins: any) => ins.text) ??
-            route?.legs?.[0]?.steps?.map(
-              (s: any) => s.maneuver?.instruction
-            ) ??
-            [];
-
-          if (instructions.length > 0) {
-            text +=
-              " " +
-              instructions
-                .slice(0, 5)
-                .filter(Boolean)
-                .join(". ");
-          }
-
-          window.speechSynthesis.cancel();
-          const utt = new SpeechSynthesisUtterance(text);
-          utt.lang = "ru-RU";
-          utt.rate = 1;
-          utteranceRef.current = utt;
-          window.speechSynthesis.speak(utt);
-        }
-      });
-
-      control.on("routingerror", (e: any) => {
-        console.error("Routing error:", e);
-        alert(
-          "Не удалось построить маршрут на карте. Попробуйте кнопку «Открыть в Google Maps»."
-        );
-      });
-    }
-
-    init();
-
-    return () => {
-      cancelled = true;
-
-      if (controlRef.current && (controlRef.current as any)._map) {
-        map.removeControl(controlRef.current);
-      }
-      controlRef.current = null;
-
-      if (utteranceRef.current && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
-    };
-  }, [map]);
-
-  useEffect(() => {
-    const control = controlRef.current;
-    if (!control) return;
-
-    if (!from || !to || !profile) {
-      control.setWaypoints([]);
-      return;
-    }
-
-    const fromLL = L.latLng(from as any);
-    const toLL = L.latLng(to as any);
-
-    control.setWaypoints([fromLL, toLL]);
-  }, [from, to, profile]);
-
-  return null;
-}
-
 // Вкладки
 type PlaceTab = "info" | "access" | "reviews";
 
@@ -987,7 +825,9 @@ export default function AccessibilityMapAlmaty() {
   const [blindMode, setBlindMode] = useState(false);
 
   const [routeToId, setRouteToId] = useState<string | null>(null);
-  const [routeProfile, setRouteProfile] = useState<RouteProfile>(null);
+  const [routePlan, setRoutePlan] = useState<RoutePlan | null>(null);
+  const [routeStart, setRouteStart] = useState<{ lat: number; lng: number } | null>(null);
+  const [pickingStart, setPickingStart] = useState(false);
 
   const [activePlaceTab, setActivePlaceTab] = useState<PlaceTab>("access");
 
@@ -1266,6 +1106,17 @@ const [chatOpen, setChatOpen] = useState(false);
     } finally {
       setRatingLoading(false);
     }
+  };
+
+  const pickStart = (lat: number, lng: number) => {
+    setRouteStart({ lat, lng });
+    setPickingStart(false);
+  };
+
+  const closeRoute = () => {
+    setRouteToId(null);
+    setRoutePlan(null);
+    setPickingStart(false);
   };
 
   const openDraft = (lat: number, lng: number) => {
@@ -1566,7 +1417,7 @@ const [chatOpen, setChatOpen] = useState(false);
         </div>
       )}
 
-      {visible.length === 0 && !selectedPlace && (
+      {visible.length === 0 && !selectedPlace && !routeToPlace && (
         <div
           role="status"
           className="absolute z-10 left-1/2 -translate-x-1/2 bottom-24 w-[90%] max-w-sm rounded-2xl bg-white text-gray-900 shadow-lg px-4 py-3 text-sm text-center"
@@ -1589,7 +1440,7 @@ const [chatOpen, setChatOpen] = useState(false);
         </div>
       )}
 
-      {showHint && !selectedPlace && visible.length > 0 && (
+      {showHint && !selectedPlace && !routeToPlace && visible.length > 0 && (
         <div className="absolute z-10 left-1/2 -translate-x-1/2 bottom-24 md:bottom-10 w-[90%] max-w-sm flex items-center gap-2 rounded-2xl bg-white text-gray-900 shadow-lg pl-4 pr-2 py-2 text-sm">
           <p className="flex-1">Нажмите на любую точку карты, чтобы оставить о ней отзыв.</p>
           <button type="button" aria-label="Скрыть подсказку" onClick={hideHint} className="p-2">
@@ -1615,11 +1466,7 @@ const [chatOpen, setChatOpen] = useState(false);
 
         <FlyTo center={flyTo} />
 
-        <Routing
-          from={userLocation}
-          to={routeToPlace ? [routeToPlace.lat, routeToPlace.lng] : null}
-          profile={routeProfile}
-        />
+        {routeToPlace && <RouteLayer plan={routePlan} start={routeStart} to={routeToPlace} />}
 
         {userLocation && <Marker position={userLocation} icon={userIcon} />}
 
@@ -1630,7 +1477,10 @@ const [chatOpen, setChatOpen] = useState(false);
     icon={isMobile ? mobilePinIcon(p) : pinIcon(p)}
     draggable={editMode && !p.id.startsWith("pt_")}
     eventHandlers={{
-      click: () => setSelectedId(p.id),
+      click: () => {
+        if (pickingStart) return pickStart(p.lat, p.lng);
+        if (!routeToPlace) setSelectedId(p.id);
+      },
       dragend: (e) => {
         if (!editMode) return;
         const ll = e.target.getLatLng();
@@ -1645,7 +1495,10 @@ const [chatOpen, setChatOpen] = useState(false);
           <Marker position={[draft.lat, draft.lng]} icon={pinIcon(selectedPlace)} />
         )}
 
-        <AddMarkerOnClick enabled={!selectedPlace || isDraft} onAdd={openDraft} />
+        <AddMarkerOnClick
+          enabled={pickingStart || (!routeToPlace && (!selectedPlace || isDraft))}
+          onAdd={pickingStart ? pickStart : openDraft}
+        />
       </MapContainer>
 
       {/* Нижняя строка (десктоп) */}
@@ -1656,7 +1509,7 @@ const [chatOpen, setChatOpen] = useState(false);
         </span>
       </div>
 {/* Мобильный футбар как в 2ГИС */}
-{isMobile && !selectedPlace && (
+{isMobile && !selectedPlace && !routeToPlace && (
   <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[94%]">
     <div className="
       flex items-center justify-between
@@ -1738,6 +1591,27 @@ const [chatOpen, setChatOpen] = useState(false);
     </div>
   </div>
 )}
+
+      {routeToPlace && (
+        <RoutePanel
+          key={routeToPlace.id}
+          to={routeToPlace}
+          places={allPlaces}
+          has={hasBaseFeature}
+          votes={votes}
+          start={routeStart}
+          onStart={setRouteStart}
+          picking={pickingStart}
+          onPicking={setPickingStart}
+          plan={routePlan}
+          onPlan={setRoutePlan}
+          onOther={(id) => {
+            setRoutePlan(null);
+            setRouteToId(id);
+          }}
+          onClose={closeRoute}
+        />
+      )}
 
       {/* Карточка места */}
       {selectedPlace && (
@@ -2273,43 +2147,20 @@ const [chatOpen, setChatOpen] = useState(false);
     </button>
   )}
 
-  {/* ♿ Маршрут для коляски */}
   <Button
-    className="rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs px-3 flex items-center gap-1"
+    className="w-full rounded-xl bg-[#0f5fb5] hover:bg-[#0b4a8f] text-white text-sm flex items-center justify-center gap-2"
     onClick={() => {
       setRouteToId(selectedPlace.id);
-      setRouteProfile("wheelchair");
+      setRoutePlan(null);
+      if (userLocation) {
+        const { lat, lng } = L.latLng(userLocation);
+        setRouteStart((s) => s ?? { lat, lng });
+      }
       setSelectedId(null);
     }}
   >
-    <img src="/icons/categories/wheelchair.svg" className="w-4 h-4" alt="" />
-    Коляска
-  </Button>
-
-  {/* 👁 Слабовидящие */}
-  <Button
-    className="rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs px-3 flex items-center gap-1"
-    onClick={() => {
-      setRouteToId(selectedPlace.id);
-      setRouteProfile("vision");
-      setSelectedId(null);
-    }}
-  >
-    <img src="/icons/categories/vision.svg" className="w-4 h-4" alt="" />
-    Слабовидящие
-  </Button>
-
-  {/* 👂 Слабослышащие */}
-  <Button
-    className="rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs px-3 flex items-center gap-1"
-    onClick={() => {
-      setRouteToId(selectedPlace.id);
-      setRouteProfile("hearing");
-      setSelectedId(null);
-    }}
-  >
-    <img src="/icons/categories/hearing.svg" className="w-4 h-4" alt="" />
-    Слабослышащие
+    <Footprints className="w-4 h-4" aria-hidden />
+    Построить маршрут под меня
   </Button>
 
   {/* 🚕 Инвотакси */}
@@ -2321,19 +2172,6 @@ const [chatOpen, setChatOpen] = useState(false);
   >
     <img src="/icons/categories/wheelchair.svg" className="w-4 h-4" alt="" />
     Инвотакси
-  </Button>
-
-  {/* ❌ Отменить маршрут */}
-  <Button
-    className="rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs px-3 flex items-center gap-1"
-    onClick={() => {
-      setRouteToId(null);
-      setRouteProfile(null);
-      setSelectedId(null);
-    }}
-  >
-    ✖
-    Отмена
   </Button>
 
   {/* 🗺 Google Maps */}
