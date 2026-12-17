@@ -83,7 +83,7 @@ export default function ReviewChecks({ review }: { review: Review }) {
       )}
       {photoCheck === "done" && found.length === 0 && (
         <p className="text-xs text-gray-700">
-          ИИ проверил фото и не нашёл на них пандуса, лифта или других элементов.
+          ИИ не разглядел на фото пандус, лифт или другие элементы. Это не значит, что их нет.
         </p>
       )}
     </div>
