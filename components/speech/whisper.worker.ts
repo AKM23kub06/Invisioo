@@ -1,8 +1,42 @@
 import { pipeline, env } from "@huggingface/transformers";
 
-env.allowLocalModels = false;
+// Наша дообученная Whisper base лежит на самом сайте, в /whisper/.
+// Декодер больше 25 МБ (лимит GitHub), поэтому он разрезан на части и склеивается здесь.
+const MODEL = "invisioo-whisper-base";
+const DECODER = "decoder_model_merged_quantized.onnx";
+const DECODER_PARTS = 3;
 
-const MODEL = "onnx-community/whisper-base";
+env.allowRemoteModels = false;
+env.allowLocalModels = true;
+env.localModelPath = "/whisper/";
+env.useBrowserCache = false;
+env.useCustomCache = true;
+
+const store = caches.open("invisioo-whisper-v1");
+env.customCache = {
+  async match(key: string | Request) {
+    const name = typeof key === "string" ? key : key.url;
+    const c = await store;
+    const hit = await c.match(name);
+    if (hit) return hit;
+    if (!name.endsWith(DECODER)) return undefined;
+    const parts: Blob[] = [];
+    for (let i = 0; i < DECODER_PARTS; i++) {
+      const r = await fetch(`${name}.part${i}`);
+      if (!r.ok) throw new Error(`decoder part ${i}: ${r.status}`);
+      parts.push(await r.blob());
+      self.postMessage({ type: "progress", file: DECODER, loaded: i + 1, total: DECODER_PARTS });
+    }
+    const res = new Response(new Blob(parts), { headers: { "content-type": "application/octet-stream" } });
+    await c.put(name, res.clone());
+    return res;
+  },
+  async put(key: string | Request, res: Response) {
+    const name = typeof key === "string" ? key : key.url;
+    await (await store).put(name, res);
+  },
+} as any;
+
 let asr: Promise<any> | null = null;
 
 function load() {
@@ -31,8 +65,10 @@ self.onmessage = async (e: MessageEvent) => {
       task: "transcribe",
       chunk_length_s: 30,
       stride_length_s: 5,
+      no_repeat_ngram_size: 3,
     });
-    self.postMessage({ type: "result", id, text: String(out.text || "").trim() });
+    const text = String(out.text || "").trim();
+    self.postMessage({ type: "result", id, text: text.charAt(0).toUpperCase() + text.slice(1) });
   } catch (err: any) {
     self.postMessage({ type: "error", id, message: String(err?.message || err) });
   }
