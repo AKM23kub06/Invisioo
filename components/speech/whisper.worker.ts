@@ -8,7 +8,7 @@ const DECODER_PARTS = 3;
 
 env.allowRemoteModels = false;
 env.allowLocalModels = true;
-env.localModelPath = "/whisper/";
+env.localModelPath = `${self.location.origin}/whisper/`;
 env.useBrowserCache = false;
 env.useCustomCache = true;
 
