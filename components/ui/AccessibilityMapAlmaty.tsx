@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, useRef } from "react";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Footprints, Search, Pencil, Save, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Footprints, MessageSquareText, Search, Pencil, Save, SlidersHorizontal, Trash2, X } from "lucide-react";
 import {
   MapContainer,
   TileLayer,
@@ -1259,6 +1259,7 @@ const [chatOpen, setChatOpen] = useState(false);
 
         {/* Навигация */}
         <div className="flex flex-wrap gap-2 text-[11px] border-t border-gray-200 pt-2">
+          <NavLink href="/talk">Разговор (для глухих)</NavLink>
           <NavLink href="/contacts">Контакты</NavLink>
           <NavLink href="/vacancies">
             <span className="font-bold text-[#177ee1]">Вакансии</span>
@@ -1587,6 +1588,14 @@ const [chatOpen, setChatOpen] = useState(false);
         {/* иконка людей/портфеля — что захочешь */}
         <img src="/nav/Vector.png" alt="" className="w-5 h-5" />
         <span>Вакансии</span>
+      </Link>
+
+      <Link
+        href="/talk"
+        className="flex flex-col items-center flex-1 text-[10px] text-[#177ee1] gap-1"
+      >
+        <MessageSquareText className="w-5 h-5" />
+        <span>Разговор</span>
       </Link>
     </div>
   </div>

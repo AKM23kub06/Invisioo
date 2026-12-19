@@ -5,6 +5,7 @@ import { Camera, Star, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import FeatureIcon from "@/components/ui/FeatureIcon";
 import ReviewChecks from "@/components/reviews/ReviewChecks";
+import MicButton from "@/components/speech/MicButton";
 import { FEATURES, type Answers } from "@/lib/features";
 import {
   checkPhotos,
@@ -131,7 +132,6 @@ export default function PlaceReviews({
 
   const submit = async () => {
     if (!rating) return setMessage({ ok: false, text: "Поставьте оценку от 1 до 5 звёзд." });
-    if (!text.trim()) return setMessage({ ok: false, text: "Напишите пару слов о месте." });
 
     setSending(true);
     setMessage(null);
@@ -211,7 +211,7 @@ export default function PlaceReviews({
 
         <div>
           <label htmlFor={`${uid}-text`} className="block text-xs text-gray-700 mb-1">
-            Отзыв
+            Отзыв <span className="text-gray-500">(по желанию)</span>
           </label>
           <textarea
             id={`${uid}-text`}
@@ -221,6 +221,10 @@ export default function PlaceReviews({
             placeholder="Например: пандус есть, но крутой, без помощи не подняться"
             className="w-full border rounded-lg px-3 py-2 resize-none h-20"
           />
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <MicButton onText={(t) => setText((old) => ((old ? old + " " : "") + t).slice(0, MAX_REVIEW_LENGTH))} />
+            <span className="text-[11px] text-gray-500">Можно сказать голосом — текст появится в поле</span>
+          </div>
         </div>
 
         <div>
@@ -345,7 +349,7 @@ export default function PlaceReviews({
           <time dateTime={r.createdAt} className="text-xs text-gray-600">
             {new Date(r.createdAt).toLocaleDateString("ru-RU")}
           </time>
-          <p className="mt-1 whitespace-pre-wrap break-words">{r.text}</p>
+          {r.text && <p className="mt-1 whitespace-pre-wrap break-words">{r.text}</p>}
           <ReviewChecks review={r} />
           {r.photos.length > 0 && (
             <div className="mt-2 flex gap-2 overflow-x-auto">

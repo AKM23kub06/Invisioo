@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
   const browserId = str("browserId");
 
   if (!placeId || placeId.length > 100) return fail("place_required", 400);
-  if (!text || text.length > MAX_REVIEW_LENGTH) return fail("bad_text", 400);
+  if (text.length > MAX_REVIEW_LENGTH) return fail("bad_text", 400);
   if (!Number.isInteger(rating) || rating < 1 || rating > 5)
     return fail("bad_rating", 400);
 
