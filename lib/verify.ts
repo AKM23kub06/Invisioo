@@ -29,6 +29,7 @@ export function verify(
   textAnswers: Answers | null,
   found: Detection[] | null
 ): { status: ReviewStatus; items: CheckItem[] } {
+  const final = (found ?? []).filter((d) => !d.model); // итог проверки, без отдельных моделей
   const items = FEATURE_IDS.flatMap((id): CheckItem[] => {
     const claim = answers[id];
     if (!claim) return [];
@@ -37,7 +38,7 @@ export function verify(
       {
         id,
         claim,
-        photo: photoMark(id, claim, found ?? []),
+        photo: photoMark(id, claim, final),
         text: said ? (said === claim ? "agree" : "conflict") : null,
       },
     ];

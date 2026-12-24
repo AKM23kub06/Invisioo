@@ -15,7 +15,7 @@ function loadOrt(): Promise<Ort> {
   ortReady ??= (async () => {
     const ort = await import("onnxruntime-web/wasm");
     const wasm = await readFile(
-      join(process.cwd(), "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm")
+      join(/* turbopackIgnore: true */ process.cwd(), "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm")
     );
     ort.env.wasm.wasmBinary = new Uint8Array(wasm).buffer;
     ort.env.wasm.numThreads = 1;
@@ -24,13 +24,27 @@ function loadOrt(): Promise<Ort> {
   return ortReady;
 }
 
-export async function readModelFile(name: string): Promise<Buffer | null> {
+async function readOne(path: string): Promise<Buffer | null> {
   try {
-    return await readFile(join(process.cwd(), "models", name));
+    return await readFile(path);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw e;
   }
+}
+
+// GitHub не принимает файлы больше 25 МБ, поэтому большие модели лежат кусками: name.part0, name.part1…
+export async function readModelFile(name: string): Promise<Buffer | null> {
+  const path = join(/* turbopackIgnore: true */ process.cwd(), "models", name);
+  const whole = await readOne(path);
+  if (whole) return whole;
+  const parts: Buffer[] = [];
+  for (let i = 0; ; i++) {
+    const part = await readOne(`${path}.part${i}`);
+    if (!part) break;
+    parts.push(part);
+  }
+  return parts.length ? Buffer.concat(parts) : null;
 }
 
 const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex").slice(0, 8);

@@ -17,7 +17,22 @@ async function toMono16k(blob: Blob): Promise<Float32Array> {
   return mono;
 }
 
-export function useWhisper(language = "russian") {
+// Whisper base работает прямо в браузере. Vosk small-ru со словарём INvisioo — на нашем сервере
+// (запись не сохраняется).
+export type Engine = "whisper" | "vosk";
+export const ENGINES: Record<Engine, string> = {
+  whisper: "Whisper base (в браузере)",
+  vosk: "Vosk small-ru + наш словарь",
+};
+
+async function vosk(audio: Float32Array): Promise<string> {
+  const pcm = Int16Array.from(audio, (v) => Math.max(-32768, Math.min(32767, Math.round(v * 32767))));
+  const res = await fetch("/api/asr/vosk", { method: "POST", body: pcm.buffer, headers: { "Content-Type": "application/octet-stream" } });
+  if (!res.ok) throw new Error(String(res.status));
+  return ((await res.json()).text as string) ?? "";
+}
+
+export function useWhisper(language = "russian", engine: Engine = "whisper") {
   const worker = useRef<Worker | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
@@ -57,7 +72,7 @@ export function useWhisper(language = "russian") {
   const start = useCallback(async () => {
     setError("");
     try {
-      getWorker().postMessage({ id: 0 });
+      if (engine === "whisper") getWorker().postMessage({ id: 0 });
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const rec = new MediaRecorder(stream);
       chunks.current = [];
@@ -69,7 +84,7 @@ export function useWhisper(language = "russian") {
       setError("Нет доступа к микрофону. Разрешите его в настройках браузера.");
       setState("error");
     }
-  }, [getWorker]);
+  }, [getWorker, engine]);
 
   const stop = useCallback(async (): Promise<string> => {
     const rec = recorder.current;
@@ -82,6 +97,17 @@ export function useWhisper(language = "russian") {
     setState("thinking");
     const audio = await toMono16k(new Blob(chunks.current, { type: rec.mimeType }));
     if (audio.length < 16000 * 0.4) { setState("idle"); return ""; }
+    if (engine === "vosk") {
+      try {
+        const text = await vosk(audio);
+        setState("idle");
+        return text;
+      } catch {
+        setError("Vosk не ответил. Попробуйте ещё раз или выберите Whisper.");
+        setState("error");
+        return "";
+      }
+    }
     const id = nextId.current++;
     const text = await new Promise<string>((resolve) => {
       waiters.current.set(id, resolve);
@@ -89,7 +115,7 @@ export function useWhisper(language = "russian") {
     });
     setState((s) => (s === "error" ? s : "idle"));
     return text;
-  }, [getWorker, language]);
+  }, [getWorker, language, engine]);
 
   return { state, progress, error, start, stop };
 }

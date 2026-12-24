@@ -44,7 +44,14 @@ export const YOLO_LABELS: Record<YoloClass, string> = {
 };
 
 // model — чей ответ показан: той модели, что точнее для этого элемента
-export type Detection = { cls: YoloClass; confidence: number; model?: "YOLO" | "RT-DETR" };
+// Без model — итог проверки (объединение детекторов). С model — находка одной модели из отчёта ML2;
+// запись с cls "none" значит «эта модель посмотрела фото».
+export type Detection = {
+  cls: YoloClass | "none";
+  confidence: number;
+  model?: string;
+  kind?: string;
+};
 
 export type Answer = "yes" | "no";
 export type Answers = Partial<Record<FeatureId, Answer>>;

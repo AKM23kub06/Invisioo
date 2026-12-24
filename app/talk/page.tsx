@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Mic, Square, Loader2, Volume2, Trash2, Maximize2, X } from "lucide-react";
-import { useWhisper, speak } from "@/components/speech/useWhisper";
+import { ENGINES, useWhisper, speak, type Engine } from "@/components/speech/useWhisper";
 
 type Line = { who: "them" | "me"; text: string };
 
@@ -15,7 +15,8 @@ const QUICK = [
 ];
 
 export default function TalkPage() {
-  const { state, progress, error, start, stop } = useWhisper();
+  const [engine, setEngine] = useState<Engine>("whisper");
+  const { state, progress, error, start, stop } = useWhisper("russian", engine);
   const [lines, setLines] = useState<Line[]>([]);
   const [draft, setDraft] = useState("");
   const [big, setBig] = useState<string | null>(null);
@@ -40,9 +41,22 @@ export default function TalkPage() {
       </div>
       <p className="mb-4 text-sm text-gray-600">
         Для тех, кто не слышит. Собеседник говорит в телефон — его слова появляются на экране.
-        Вы печатаете ответ — он показывается крупно и читается вслух. Речь распознаёт модель
-        Whisper прямо в браузере, запись никуда не отправляется.
+        Вы печатаете ответ — он показывается крупно и читается вслух. Речь распознаёт Whisper прямо
+        в браузере или Vosk со словарём INvisioo на нашем сервере — запись нигде не сохраняется.
       </p>
+      <label className="mb-3 flex items-center gap-2 text-sm text-gray-700">
+        Модель речи:
+        <select
+          value={engine}
+          onChange={(e) => setEngine(e.target.value as Engine)}
+          disabled={listening || thinking}
+          className="rounded-lg border border-gray-200 bg-white px-2 py-1 text-sm"
+        >
+          {(Object.keys(ENGINES) as Engine[]).map((k) => (
+            <option key={k} value={k}>{ENGINES[k]}</option>
+          ))}
+        </select>
+      </label>
 
       <div className="flex-1 space-y-3 overflow-y-auto rounded-xl border bg-gray-50 p-3" aria-live="polite">
         {lines.length === 0 && (
@@ -62,7 +76,7 @@ export default function TalkPage() {
         {thinking && (
           <p className="flex items-center gap-2 text-sm text-gray-500">
             <Loader2 className="h-4 w-4 animate-spin" />
-            {progress && progress < 100 ? `Загружаю модель ${progress}% (один раз)` : "Распознаю…"}
+            {engine === "whisper" && progress && progress < 100 ? `Загружаю модель ${progress}% (один раз)` : "Распознаю…"}
           </p>
         )}
       </div>

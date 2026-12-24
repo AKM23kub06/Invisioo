@@ -15,9 +15,14 @@ export interface Review {
   items: CheckItem[];
   photos: string[];
   photoCheck: "none" | "waiting" | "pending" | "done"; // waiting — модели ещё нет
-  found: Detection[];
+  found: Detection[]; // итог проверки фото (объединение детекторов)
+  models: ModelFindings[]; // что нашла на фото каждая модель из отчёта ML2
+  textModels: TextModelResult[]; // что поняли из текста классическая модель и нейросеть
   createdAt: string;
 }
+
+export type ModelFindings = { model: string; kind: string; found: Detection[] };
+export type TextModelResult = { model: string; kind: string; answers: Answers };
 
 export interface MapPoint {
   id: string;

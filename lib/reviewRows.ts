@@ -1,9 +1,10 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { photoVersion } from "@/lib/detector";
+import { ensembleOnly, photoVersion } from "@/lib/detector";
 import { FEATURE_IDS, type Answers, type Detection, type FeatureId } from "@/lib/features";
-import type { Review } from "@/lib/reviews";
+import type { ModelFindings, Review, TextModelResult } from "@/lib/reviews";
 import { REVIEW_PHOTOS_BUCKET } from "@/lib/supabaseAdmin";
+import { TEXT_CLASSIC_NAME, readTextClassic } from "@/lib/textClassic";
 import { readText, textVersion } from "@/lib/textModel";
 import { verify } from "@/lib/verify";
 
@@ -71,10 +72,34 @@ export async function toPublic(db: SupabaseClient, r: ReviewRow): Promise<Review
     status,
     items,
     photoCheck: !r.photos.length ? "none" : checked ? "done" : version ? "pending" : "waiting",
-    found: r.detections ?? [],
+    found: ensembleOnly(r.detections),
+    models: checked ? byModel(r.detections) : [],
+    textModels: await textModels(r),
     createdAt: r.created_at,
     photos: r.photos.map(
       (p) => db.storage.from(REVIEW_PHOTOS_BUCKET).getPublicUrl(p).data.publicUrl
     ),
   };
+}
+
+// Находки каждой модели в порядке отчёта. Запись cls "none" — модель посмотрела фото.
+function byModel(found: Detection[] | null): ModelFindings[] {
+  const out = new Map<string, ModelFindings>();
+  for (const d of found ?? []) {
+    if (!d.model) continue;
+    const m = out.get(d.model) ?? { model: d.model, kind: d.kind ?? "", found: [] };
+    if (d.cls !== "none") m.found.push(d);
+    out.set(d.model, m);
+  }
+  return [...out.values()];
+}
+
+async function textModels(r: ReviewRow): Promise<TextModelResult[]> {
+  if (!r.body.trim()) return [];
+  const out: TextModelResult[] = [];
+  const classic = await readTextClassic(r.body);
+  if (classic) out.push({ model: TEXT_CLASSIC_NAME, kind: "классический ML", answers: classic });
+  if (r.text_model?.startsWith("rubert"))
+    out.push({ model: "rubert-tiny2", kind: "нейросеть", answers: r.text_answers ?? {} });
+  return out;
 }

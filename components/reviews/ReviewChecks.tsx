@@ -1,9 +1,20 @@
 import { BadgeCheck, Check, Clock, TriangleAlert } from "lucide-react";
-import { FEATURES, YOLO_LABELS } from "@/lib/features";
+import { FEATURES, YOLO_LABELS, type Detection } from "@/lib/features";
 import type { Review } from "@/lib/reviews";
 import type { Mark } from "@/lib/verify";
 
 const labelOf = (id: string) => FEATURES.find((f) => f.id === id)?.label ?? id;
+
+const KIND: Record<string, string> = {
+  "классический ML": "text-gray-500",
+  мостик: "text-amber-700",
+  нейросеть: "text-blue-700",
+  детектор: "text-green-700",
+  сегментация: "text-purple-700",
+};
+
+const detectionText = (d: Detection) =>
+  d.cls === "none" ? "" : `${YOLO_LABELS[d.cls].toLowerCase()} — ${Math.round(d.confidence * 100)}%`;
 
 const CHIP = "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold";
 
@@ -23,7 +34,7 @@ function Result({ name, mark }: { name: string; mark: Mark }) {
 }
 
 export default function ReviewChecks({ review }: { review: Review }) {
-  const { status, items, photoCheck, found } = review;
+  const { status, items, photoCheck, found, models = [], textModels = [] } = review;
 
   return (
     <div className="mt-2 space-y-1.5">
@@ -71,20 +82,50 @@ export default function ReviewChecks({ review }: { review: Review }) {
       )}
       {found.length > 0 && (
         <p className="text-xs text-gray-700">
-          На фото:{" "}
-          {found
-            .map(
-              (d) =>
-                `${YOLO_LABELS[d.cls].toLowerCase()} — ${Math.round(d.confidence * 100)}%` +
-                (d.model ? ` (${d.model})` : "")
-            )
-            .join(", ")}
+          На фото (итог трёх детекторов): {found.map(detectionText).join(", ")}
         </p>
       )}
       {photoCheck === "done" && found.length === 0 && (
         <p className="text-xs text-gray-700">
           ИИ не разглядел на фото пандус, лифт или другие элементы. Это не значит, что их нет.
         </p>
+      )}
+      {models.length > 0 && (
+        <details className="text-xs text-gray-700">
+          <summary className="cursor-pointer font-semibold text-gray-800">
+            Что нашла на фото каждая модель ({models.length})
+          </summary>
+          <ul className="mt-1 space-y-0.5">
+            {models.map((m) => (
+              <li key={m.model}>
+                <span className="font-semibold">{m.model}</span>{" "}
+                <span className={KIND[m.kind] ?? "text-gray-500"}>· {m.kind}</span>:{" "}
+                {m.found.length ? m.found.map(detectionText).join(", ") : "ничего не нашла"}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {textModels.length > 0 && (
+        <details className="text-xs text-gray-700">
+          <summary className="cursor-pointer font-semibold text-gray-800">
+            Что поняли из текста модели ({textModels.length})
+          </summary>
+          <ul className="mt-1 space-y-0.5">
+            {textModels.map((m) => {
+              const said = Object.entries(m.answers);
+              return (
+                <li key={m.model}>
+                  <span className="font-semibold">{m.model}</span>{" "}
+                  <span className={KIND[m.kind] ?? "text-gray-500"}>· {m.kind}</span>:{" "}
+                  {said.length
+                    ? said.map(([id, a]) => `${labelOf(id).toLowerCase()} — ${a === "yes" ? "есть" : "нет"}`).join(", ")
+                    : "ничего не поняла про доступность"}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
       )}
     </div>
   );
